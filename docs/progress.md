@@ -10,3 +10,5 @@ and where it landed (branch, commit, PR). Workers append; nobody rewrites histor
 - 2026-12-19 — Config discovery settled: orchestra loads after the main checkout pull; nesting cleared — branch `claude/orchestra-discovery-note`
 
 - 2026-12-19 Particle budgets moved from twelve literals in SimpleVfx.cs onto FxLayer, scaled by effects quality; smoke/embers/sparks/flames raised at the top tier. EditMode 187/187, PlayMode 17/17. PR #11.
+
+- 2026-12-19 Ground dust scales with the blast and scorch marks fade; SmokeVolumes capped at 32 with least-useful eviction and the per-frame module copy removed; an in-game developer console on a rebindable key, with the keyboard gated so typing cannot drive the game. Two blocking defects found by review and fixed. EditMode 203/203, PlayMode 17/17. PR #11.

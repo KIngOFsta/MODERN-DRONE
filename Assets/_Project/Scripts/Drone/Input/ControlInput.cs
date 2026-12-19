@@ -1,3 +1,4 @@
+using System;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
 
@@ -48,6 +49,36 @@ namespace ModernDrone.Drone
 
         /// <summary>The keyboard or the gamepad name of a menu control, whichever device is in use.</summary>
         public static string Key(string keyboard, string gamepad) => PadPrompts ? gamepad : keyboard;
+
+        /// <summary>
+        /// True while the developer console is open and takes the typed keys. Flight input and the pause menu stand aside
+        /// (the drone cannot see the UI assembly, so the flag lives here, next to the input it gates).
+        /// </summary>
+        public static bool TextEntryOpen { get; set; }
+
+        /// <summary>
+        /// Keyboard key pressed this frame, for menus, missions and the killcam. Reads nothing while text entry is open,
+        /// so the console's Enter does not also confirm a briefing and its typed letters do not restart a debrief.
+        /// Gameplay bindings that must keep working under the console (the console's own toggle) use <see cref="WasPressed"/>.
+        /// </summary>
+        public static bool KeyWasPressed(Key key) => !TextEntryOpen && KeyboardReader(key, true);
+
+        /// <summary>Keyboard key held down, gated the same way as <see cref="KeyWasPressed"/>.</summary>
+        public static bool KeyIsHeld(Key key) => !TextEntryOpen && KeyboardReader(key, false);
+
+        /// <summary>
+        /// The device read behind <see cref="KeyWasPressed"/> and <see cref="KeyIsHeld"/> (pressed this frame, or held).
+        /// Public only so the EditMode tests can stand in a fake keyboard for the gate; the game never replaces it.
+        /// </summary>
+        public static Func<Key, bool, bool> KeyboardReader = ReadKeyboard;
+
+        static bool ReadKeyboard(Key key, bool pressedThisFrame)
+        {
+            var kb = Keyboard.current;
+            if (kb == null) return false;
+            var control = kb[key];
+            return pressedThisFrame ? control.wasPressedThisFrame : control.isPressed;
+        }
 
         public static bool WasPressed(PilotAction action) => Check(action, pressedThisFrame: true);
 

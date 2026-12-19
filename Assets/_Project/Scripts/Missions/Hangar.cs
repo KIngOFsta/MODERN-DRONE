@@ -283,14 +283,13 @@ namespace ModernDrone.Missions
         /// <summary>Keyboard / gamepad navigation and the turntable (call from Update).</summary>
         public void Update()
         {
-            var kb = Keyboard.current;
             var pad = Gamepad.current;
-            bool left = (kb != null && kb.leftArrowKey.wasPressedThisFrame) || (pad != null && pad.dpad.left.wasPressedThisFrame);
-            bool right = (kb != null && kb.rightArrowKey.wasPressedThisFrame) || (pad != null && pad.dpad.right.wasPressedThisFrame);
-            bool up = (kb != null && kb.upArrowKey.wasPressedThisFrame) || (pad != null && pad.dpad.up.wasPressedThisFrame);
-            bool down = (kb != null && kb.downArrowKey.wasPressedThisFrame) || (pad != null && pad.dpad.down.wasPressedThisFrame);
-            bool prevModel = (kb != null && kb.qKey.wasPressedThisFrame) || (pad != null && pad.leftShoulder.wasPressedThisFrame);
-            bool nextModel = (kb != null && kb.eKey.wasPressedThisFrame) || (pad != null && pad.rightShoulder.wasPressedThisFrame);
+            bool left = ControlInput.KeyWasPressed(Key.LeftArrow) || (pad != null && pad.dpad.left.wasPressedThisFrame);
+            bool right = ControlInput.KeyWasPressed(Key.RightArrow) || (pad != null && pad.dpad.right.wasPressedThisFrame);
+            bool up = ControlInput.KeyWasPressed(Key.UpArrow) || (pad != null && pad.dpad.up.wasPressedThisFrame);
+            bool down = ControlInput.KeyWasPressed(Key.DownArrow) || (pad != null && pad.dpad.down.wasPressedThisFrame);
+            bool prevModel = ControlInput.KeyWasPressed(Key.Q) || (pad != null && pad.leftShoulder.wasPressedThisFrame);
+            bool nextModel = ControlInput.KeyWasPressed(Key.E) || (pad != null && pad.rightShoulder.wasPressedThisFrame);
             if (prevModel || nextModel) SelectModel(_model + (nextModel ? 1 : -1));
             int n = _rows.Count;
             if (n > 0)

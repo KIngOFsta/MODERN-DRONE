@@ -148,7 +148,8 @@ namespace ModernDrone.Missions
         void Update()
         {
             if (ModernDrone.Core.GamePause.IsPaused) return;
-            if (ControlInput.WasPressed(PilotAction.Restart))
+            // The Restart binding is F5 by default; while the console is open the keys are typing, not a restart.
+            if (!ControlInput.TextEntryOpen && ControlInput.WasPressed(PilotAction.Restart))
             {
                 LoadingScreen.Load(SceneManager.GetActiveScene().name, null, "перезапуск задачи");
                 return;
@@ -335,9 +336,8 @@ namespace ModernDrone.Missions
 
         static bool ConfirmPressed()
         {
-            var kb = Keyboard.current;
             var pad = Gamepad.current;
-            return (kb != null && (kb.spaceKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame))
+            return ControlInput.KeyWasPressed(Key.Space) || ControlInput.KeyWasPressed(Key.Enter)
                 || (pad != null && pad.buttonSouth.wasPressedThisFrame);
         }
 
@@ -345,16 +345,14 @@ namespace ModernDrone.Missions
         bool MenuPressed()
         {
             if (Time.unscaledTime - _debriefAt < 1f) return false;
-            var kb = Keyboard.current;
             var pad = Gamepad.current;
-            return (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame))
+            return ControlInput.KeyWasPressed(Key.Enter) || ControlInput.KeyWasPressed(Key.NumpadEnter)
                 || (pad != null && pad.buttonSouth.wasPressedThisFrame);
         }
 
         static bool RestartPressed()
         {
-            var kb = Keyboard.current;
-            return kb != null && kb.rKey.wasPressedThisFrame; // gamepad restart goes through the Restart binding
+            return ControlInput.KeyWasPressed(Key.R); // gamepad restart goes through the Restart binding
         }
 
 

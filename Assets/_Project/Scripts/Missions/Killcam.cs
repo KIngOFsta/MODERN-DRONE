@@ -288,13 +288,12 @@ namespace ModernDrone.Missions
                 {
                     Time.timeScale = 0f; // closing the pause menu resets it to 1
                     if (SkipPressed()) break;
-                    var kb = Keyboard.current;
                     var pad = Gamepad.current;
-                    bool back = (kb != null && kb.leftArrowKey.isPressed) || (pad != null && (pad.leftShoulder.isPressed || pad.dpad.left.isPressed));
-                    bool fwd = (kb != null && kb.rightArrowKey.isPressed) || (pad != null && (pad.rightShoulder.isPressed || pad.dpad.right.isPressed));
-                    if ((kb != null && kb.downArrowKey.wasPressedThisFrame) || (pad != null && pad.buttonWest.wasPressedThisFrame))
+                    bool back = ControlInput.KeyIsHeld(Key.LeftArrow) || (pad != null && (pad.leftShoulder.isPressed || pad.dpad.left.isPressed));
+                    bool fwd = ControlInput.KeyIsHeld(Key.RightArrow) || (pad != null && (pad.rightShoulder.isPressed || pad.dpad.right.isPressed));
+                    if (ControlInput.KeyWasPressed(Key.DownArrow) || (pad != null && pad.buttonWest.wasPressedThisFrame))
                         _replayPaused = !_replayPaused;
-                    if ((kb != null && kb.rKey.wasPressedThisFrame) || (pad != null && pad.buttonNorth.wasPressedThisFrame))
+                    if (ControlInput.KeyWasPressed(Key.R) || (pad != null && pad.buttonNorth.wasPressedThisFrame))
                         _replayTime = start;
                     _replayRate = back ? -scrubSpeed : fwd ? scrubSpeed : _replayPaused ? 0f : 1f;
                     CameraInput();
@@ -443,10 +442,9 @@ namespace ModernDrone.Missions
         void CameraInput()
         {
             float dt = Time.unscaledDeltaTime;
-            var kb = Keyboard.current;
             var pad = Gamepad.current;
             var mouse = Mouse.current;
-            if ((kb != null && kb.cKey.wasPressedThisFrame) || (pad != null && pad.rightStickButton.wasPressedThisFrame))
+            if (ControlInput.KeyWasPressed(Key.C) || (pad != null && pad.rightStickButton.wasPressedThisFrame))
             {
                 ResetCameraControl();
                 return;
@@ -454,13 +452,10 @@ namespace ModernDrone.Missions
             _userZoom = Mathf.Clamp(_userZoom * ZoomStep(), minUserZoom, maxUserZoom);
 
             Vector2 move = pad != null ? pad.leftStick.ReadValue() : Vector2.zero;
-            if (kb != null)
-            {
-                if (kb.aKey.isPressed) move.x -= 1f;
-                if (kb.dKey.isPressed) move.x += 1f;
-                if (kb.wKey.isPressed) move.y += 1f;
-                if (kb.sKey.isPressed) move.y -= 1f;
-            }
+            if (ControlInput.KeyIsHeld(Key.A)) move.x -= 1f;
+            if (ControlInput.KeyIsHeld(Key.D)) move.x += 1f;
+            if (ControlInput.KeyIsHeld(Key.W)) move.y += 1f;
+            if (ControlInput.KeyIsHeld(Key.S)) move.y -= 1f;
             _orbit += Mathf.Clamp(move.x, -1f, 1f) * 35f * dt;
             _range = Mathf.Clamp(_range * Mathf.Exp(-Mathf.Clamp(move.y, -1f, 1f) * 0.8f * dt), 0.3f, 2.5f);
 
@@ -490,12 +485,8 @@ namespace ModernDrone.Missions
             var mouse = Mouse.current;
             if (mouse != null) step *= Mathf.Pow(1.15f, mouse.scroll.ReadValue().y / 120f);
             float rate = 0f; // e-folds per second while held
-            var kb = Keyboard.current;
-            if (kb != null)
-            {
-                if (kb.equalsKey.isPressed || kb.numpadPlusKey.isPressed) rate += 1.5f;
-                if (kb.minusKey.isPressed || kb.numpadMinusKey.isPressed) rate -= 1.5f;
-            }
+            if (ControlInput.KeyIsHeld(Key.Equals) || ControlInput.KeyIsHeld(Key.NumpadPlus)) rate += 1.5f;
+            if (ControlInput.KeyIsHeld(Key.Minus) || ControlInput.KeyIsHeld(Key.NumpadMinus)) rate -= 1.5f;
             var pad = Gamepad.current;
             if (pad != null) rate += 1.5f * (pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue());
             return step * Mathf.Exp(rate * Time.unscaledDeltaTime);
@@ -555,9 +546,8 @@ namespace ModernDrone.Missions
         static bool SkipPressed()
         {
             if (ModernDrone.Core.GamePause.IsPaused) return false;
-            var kb = Keyboard.current;
             var pad = Gamepad.current;
-            return (kb != null && (kb.spaceKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame))
+            return ControlInput.KeyWasPressed(Key.Space) || ControlInput.KeyWasPressed(Key.Enter)
                 || (pad != null && pad.buttonSouth.wasPressedThisFrame);
         }
 

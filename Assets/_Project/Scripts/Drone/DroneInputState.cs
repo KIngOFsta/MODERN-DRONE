@@ -30,5 +30,21 @@ namespace ModernDrone.Drone
 
         /// <summary>True on the frame a reset was requested.</summary>
         public bool resetPressed;
+
+        /// <summary>
+        /// The command sent while the pilot's hands are off the controls (the developer console has the keys): the sticks
+        /// (roll, pitch, yaw) are centred and no reset is requested. Throttle, arm switch and mode are kept exactly as
+        /// <paramref name="held"/> had them, so a flying drone keeps its thrust and stays armed. A zero throttle here
+        /// would cut the motors, and a hover throttle would lift an armed drone that is idling on the ground.
+        /// </summary>
+        public static DroneInputState Centred(in DroneInputState held)
+        {
+            var s = held;
+            s.roll = 0f;
+            s.pitch = 0f;
+            s.yaw = 0f;
+            s.resetPressed = false;
+            return s;
+        }
     }
 }

@@ -184,4 +184,126 @@ namespace ModernDrone.Vehicles
                     result.Add(i);
         }
     }
+
+    /// <summary>
+    /// Hands a vehicle's flames out to its fires. Fires take turns, hottest first: each takes its openings (up to
+    /// <see cref="OpeningsPerFire"/>, by <see cref="VentPicker.Share"/>) among those no other flame is on, so two fires never
+    /// put a flame on one opening. The flames are capped per vehicle by a budget the caller passes in. A fire that gets no
+    /// flame smokes from its nearest opening instead (<see cref="VentPicker.Seep"/>), so it never vanishes. Plain math, unit-tested.
+    /// </summary>
+    public static class FlameRation
+    {
+        /// <summary>Openings one fire takes at most (the max of <see cref="VentPicker.Share"/>).</summary>
+        public const int OpeningsPerFire = 3;
+
+        /// <summary>A burning fire as the rationing sees it.</summary>
+        public struct Fire
+        {
+            /// <summary>The caller's key, echoed in the fire's claims.</summary>
+            public int id;
+            public Vector3 position;
+            /// <summary>Compartment it burns in (-1 = any).</summary>
+            public int compartment;
+            /// <summary>What ranks it: when the budget runs short, the hotter fire keeps its flames.</summary>
+            public float heat;
+            /// <summary>Tie-break at equal heat: the lower (older) serial goes first.</summary>
+            public int serial;
+        }
+
+        /// <summary>One flame of a fire, or the smoke seep of a fire that got none (then <see cref="seep"/> is set).</summary>
+        public struct Claim
+        {
+            public int fire;
+            /// <summary>Index into the openings list.</summary>
+            public int vent;
+            /// <summary>Share of the fire's flames (0 for a seep).</summary>
+            public float share;
+            public bool seep;
+        }
+
+        /// <summary>
+        /// A flame already lit on the vehicle that the rationing does not hand out: a pool fire's flame, or the flame of a
+        /// fire that has ended. <see cref="Reserve"/> reads it.
+        /// </summary>
+        public struct Lit
+        {
+            /// <summary>Its fire has ended: emission is off, so the flame protects no cap slot and no opening.</summary>
+            public bool stopping;
+            /// <summary>Index of the opening it sits on, or -1 for a flame on the ground (a pool fire).</summary>
+            public int vent;
+        }
+
+        /// <summary>
+        /// Takes the cap slots the lit flames still hold, before the live fires are rationed. Each flame that is not stopping
+        /// takes one slot, and the opening it sits on (if any) is marked taken. A stopping flame takes neither, so its
+        /// openings are free for the live fires at once. Returns the slots taken.
+        /// </summary>
+        public static int Reserve(List<VentPicker.Vent> vents, IReadOnlyList<Lit> lit)
+        {
+            int taken = 0;
+            for (int i = 0; i < lit.Count; i++)
+            {
+                if (lit[i].stopping) continue;
+                taken++;
+                int k = lit[i].vent;
+                if (k < 0 || k >= vents.Count) continue;
+                var v = vents[k];
+                v.open = false;
+                vents[k] = v;
+            }
+            return taken;
+        }
+
+        static readonly List<(int index, float share)> _taken = new List<(int index, float share)>();
+
+        /// <summary>
+        /// Fills <paramref name="claims"/> for the fires. The openings list is changed: blocked is set for each fire in turn,
+        /// and every opening given out is marked taken (open = false). So openings that other flames still hold must be
+        /// passed with open = false as well. <paramref name="fires"/> is sorted in place, hottest first.
+        /// <paramref name="budget"/> is the number of flames the fires may hold between them.
+        /// </summary>
+        public static void Allocate(List<VentPicker.Vent> vents, List<Fire> fires, int budget, System.Func<int, int, bool> connected, List<Claim> claims)
+        {
+            claims.Clear();
+            Hottest(fires);
+            int left = Mathf.Max(0, budget);
+            for (int f = 0; f < fires.Count; f++)
+            {
+                var fire = fires[f];
+                VentPicker.Block(fire.compartment, vents, connected);
+                int start = claims.Count;
+                if (left > 0)
+                {
+                    VentPicker.Share(fire.position, vents, _taken, Mathf.Min(left, OpeningsPerFire));
+                    foreach (var (index, share) in _taken)
+                    {
+                        claims.Add(new Claim { fire = fire.id, vent = index, share = share });
+                        var v = vents[index];
+                        v.open = false;
+                        vents[index] = v;
+                    }
+                    left -= _taken.Count;
+                }
+                if (claims.Count == start)
+                {
+                    int seep = VentPicker.Seep(fire.position, vents);
+                    if (seep >= 0) claims.Add(new Claim { fire = fire.id, vent = seep, share = 0f, seep = true });
+                }
+            }
+        }
+
+        /// <summary>Insertion sort, hottest first, ties by serial: deterministic and allocation-free for a handful of fires.</summary>
+        static void Hottest(List<Fire> fires)
+        {
+            for (int i = 1; i < fires.Count; i++)
+            {
+                var x = fires[i];
+                int j = i - 1;
+                while (j >= 0 && Ranks(x, fires[j])) { fires[j + 1] = fires[j]; j--; }
+                fires[j + 1] = x;
+            }
+        }
+
+        static bool Ranks(Fire a, Fire b) => a.heat > b.heat || (a.heat == b.heat && a.serial < b.serial);
+    }
 }

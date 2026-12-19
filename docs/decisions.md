@@ -136,3 +136,38 @@ not the mechanism's justification as settled fact.
 
 **Source:** this session. See the fixed-wing entry above for the mistake itself.
 **Touches:** `.claude/skills/unity-code/SKILL.md`, `.claude/agents/builder.md`, `CLAUDE.md`
+
+## Flame rationing: a per-vehicle cap of 4, hottest fire first (2026-12-20)
+
+A burning vehicle used to light one flame per open vent per ignited module, with nothing stopping two
+modules putting their own flame on the same vent — `HasFlames` only looked at one `Burning`. Up to three
+vents per module, several modules alight, and each flame is four ParticleSystems plus a Light.
+
+The cap is 4 and the reason is the renderer, not taste: `Assets/Settings/PC_RPAsset.asset:48` sets
+`m_AdditionalLightsPerObjectLimit: 4`, so a fifth flame's light is dropped per object regardless. Four
+is the most the pipeline can actually use, and it still leaves one fire its full three vents plus a
+flame over. The number is a look-and-performance choice, marked abstract in the code; the light limit
+it is derived from is not.
+
+Openings go to the hottest fire first, ranked by the substance's `heatReleaseMW` — the same figure
+`FlameScale` already uses, so two parts of the code do not disagree about which fire is bigger. Ties
+break by ignition order, so the result is deterministic. A fire that gets no opening takes the next
+free one, and failing that the pre-existing seep path, so it still shows as smoke rather than vanishing.
+The allocator is plain C# (`FlameRation` in `FireVent.cs`) so it can be unit-tested.
+
+## Flame look: soot, fade and a steeper heat curve are data, not new shader code (2026-12-20)
+
+The shader already multiplies albedo by `(1 - 0.85 * soot)` and already has a blackbody ramp, six-way
+lighting from Mantaflow-baked flipbooks, and a depth-based soft fade. None of that needed writing. The
+flame simply never fed the soot channel — the fireball did, the vehicle fire did not — so flames stayed
+lit to their tips instead of darkening into smoke.
+
+So the fix was three data changes: feed soot, add the alpha fade the flame layer alone was missing
+(smoke always had one), and steepen the heat curve, which was nearly flat for the first half of a
+particle's life and lit the whole cone evenly.
+
+All three curves are deliberately abstract and say so. The three-zone structure of a real large flame
+is published, but the zone-height fractions and intermittency values were not reachable (McCaffrey's
+report and the SFPE chapter both failed to fetch), and no public soot yield for diesel or rubber was
+reachable either. So the curves are art direction with honest labels, not reproduced measurements, and
+no source is cited for them.

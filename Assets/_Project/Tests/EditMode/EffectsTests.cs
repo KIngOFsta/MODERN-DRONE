@@ -334,5 +334,133 @@ namespace ModernDrone.Tests
             }
             finally { Wind.Mean = saved; }
         }
+
+        static FlameRation.Fire Burn(int id, Vector3 at, float heat) =>
+            new FlameRation.Fire { id = id, position = at, compartment = -1, heat = heat, serial = id };
+
+        [Test]
+        public void TwoFiresNeverPutAFlameOnTheSameOpening()
+        {
+            var vents = new List<VentPicker.Vent>();
+            for (int i = 0; i < 5; i++) vents.Add(V(new Vector3(i * 0.6f, 2f, 0f), 0.3f, true));
+            var at = new Vector3(0.6f, 1.2f, 0f);
+            var fires = new List<FlameRation.Fire> { Burn(1, at, 4f), Burn(2, at, 4f) };
+            var claims = new List<FlameRation.Claim>();
+            FlameRation.Allocate(vents, fires, 10, null, claims);
+
+            var openings = new HashSet<int>();
+            var owners = new HashSet<int>();
+            foreach (var c in claims)
+            {
+                if (c.seep) continue;
+                Assert.IsTrue(openings.Add(c.vent), $"opening {c.vent} carries two flames");
+                owners.Add(c.fire);
+            }
+            // The fire that loses the nearest openings takes the next ones, it is not left out.
+            CollectionAssert.AreEquivalent(new[] { 1, 2 }, owners);
+        }
+
+        [Test]
+        public void AFireThatGetsNoOpeningSmokesFromItsNearestOneInsteadOfVanishing()
+        {
+            var vents = new List<VentPicker.Vent>();
+            for (int i = 0; i < 3; i++) vents.Add(V(new Vector3(i * 0.5f, 2f, 0f), 0.3f, true));
+            var at = new Vector3(0.5f, 1.2f, 0f);
+            var fires = new List<FlameRation.Fire> { Burn(1, at, 6f), Burn(2, at, 2f) };
+            var claims = new List<FlameRation.Claim>();
+            FlameRation.Allocate(vents, fires, 10, null, claims);
+
+            // The hotter fire takes all three openings; the other has none left.
+            Assert.AreEqual(3, claims.FindAll(c => c.fire == 1 && !c.seep).Count);
+            var loser = claims.FindAll(c => c.fire == 2);
+            Assert.AreEqual(1, loser.Count);
+            Assert.IsTrue(loser[0].seep, "a fire without a flame smokes");
+            Assert.AreEqual(0f, loser[0].share);
+            Assert.That(loser[0].vent, Is.InRange(0, vents.Count - 1));
+            Assert.AreEqual(3, vents.FindAll(v => !v.open).Count, "every opening given out is taken");
+        }
+
+        [Test]
+        public void PerVehicleFlameCapHoldsAndTheHottestFiresKeepTheirFlames()
+        {
+            var vents = new List<VentPicker.Vent>();
+            for (int i = 0; i < 18; i++) vents.Add(V(new Vector3(i * 0.5f, 2f, 0f), 0.3f, true));
+            var at = new Vector3(0f, 1f, 0f);
+            var fires = new List<FlameRation.Fire>();
+            for (int id = 1; id <= 6; id++) fires.Add(Burn(id, at, id)); // heat 1..6: fire 6 is the hottest
+            var claims = new List<FlameRation.Claim>();
+            FlameRation.Allocate(vents, fires, 4, null, claims);
+
+            int flames = 0;
+            var flamesOf = new int[7];
+            var smokes = new bool[7];
+            foreach (var c in claims)
+            {
+                if (c.seep) { smokes[c.fire] = true; continue; }
+                flames++;
+                flamesOf[c.fire]++;
+            }
+            Assert.LessOrEqual(flames, 4, "no more flames than the cap");
+            Assert.AreEqual(3, flamesOf[6], "the hottest fire keeps its full three openings");
+            Assert.AreEqual(1, flamesOf[5], "the next hottest keeps the last flame");
+            for (int id = 1; id <= 4; id++)
+            {
+                Assert.AreEqual(0, flamesOf[id], $"fire {id} is cooler than the ones that keep their flames");
+                Assert.IsTrue(smokes[id], $"fire {id} still smokes");
+            }
+        }
+
+        [Test]
+        public void WithNoFlameBudgetEveryFireOnlySmokes()
+        {
+            var vents = new List<VentPicker.Vent>();
+            for (int i = 0; i < 4; i++) vents.Add(V(new Vector3(i * 0.5f, 2f, 0f), 0.3f, true));
+            var at = new Vector3(0f, 1f, 0f);
+            var fires = new List<FlameRation.Fire> { Burn(1, at, 4f), Burn(2, at, 3f) };
+            var claims = new List<FlameRation.Claim>();
+            FlameRation.Allocate(vents, fires, 0, null, claims);
+            Assert.AreEqual(2, claims.Count);
+            foreach (var c in claims) Assert.IsTrue(c.seep);
+        }
+
+        [Test]
+        public void AnEndedFiresStoppingFlamesFreeTheirOpeningsAndSlotsForTheLiveFire()
+        {
+            // Two ended fires left six flames on six openings. Their emission is off, so they hold no cap slot and no opening.
+            var vents = new List<VentPicker.Vent>();
+            for (int i = 0; i < 6; i++) vents.Add(V(new Vector3(i * 0.5f, 2f, 0f), 0.3f, true));
+            var lit = new List<FlameRation.Lit>();
+            for (int i = 0; i < 6; i++) lit.Add(new FlameRation.Lit { stopping = true, vent = i });
+
+            Assert.AreEqual(0, FlameRation.Reserve(vents, lit), "an ended fire takes no cap slot");
+            Assert.AreEqual(6, vents.FindAll(v => v.open).Count, "and blocks no opening");
+
+            // A live fire under the openings then gets three flames, not a seep, on the full cap.
+            var fires = new List<FlameRation.Fire> { Burn(7, new Vector3(0.5f, 1.2f, 0f), 4f) };
+            var claims = new List<FlameRation.Claim>();
+            FlameRation.Allocate(vents, fires, 4 - 0, null, claims);
+            Assert.AreEqual(3, claims.FindAll(c => c.fire == 7 && !c.seep).Count, "the live fire takes its three nearest openings");
+            Assert.AreEqual(0, claims.FindAll(c => c.fire == 7 && c.seep).Count, "it does not fall back to a seep");
+        }
+
+        [Test]
+        public void APoolFireTakesOneCapSlotButNoOpening()
+        {
+            // A pool fire burns on the ground: its flame is live, so it takes one of the four slots, and no opening.
+            var vents = new List<VentPicker.Vent>();
+            for (int i = 0; i < 5; i++) vents.Add(V(new Vector3(i * 0.5f, 2f, 0f), 0.3f, true));
+            var lit = new List<FlameRation.Lit> { new FlameRation.Lit { stopping = false, vent = -1 } };
+
+            Assert.AreEqual(1, FlameRation.Reserve(vents, lit), "a live pool flame holds a cap slot");
+            Assert.AreEqual(5, vents.FindAll(v => v.open).Count, "and no opening");
+
+            // The live fires share the three slots left: the hotter takes all three openings, the cooler one smokes.
+            var at = new Vector3(0.5f, 1.2f, 0f);
+            var fires = new List<FlameRation.Fire> { Burn(1, at, 6f), Burn(2, at, 2f) };
+            var claims = new List<FlameRation.Claim>();
+            FlameRation.Allocate(vents, fires, 4 - 1, null, claims);
+            Assert.AreEqual(3, claims.FindAll(c => !c.seep).Count, "three flames in all, the cap less the pool's slot");
+            Assert.AreEqual(1, claims.FindAll(c => c.fire == 2 && c.seep).Count, "the cooler fire smokes");
+        }
     }
 }

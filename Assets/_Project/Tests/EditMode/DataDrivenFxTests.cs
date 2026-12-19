@@ -373,5 +373,114 @@ namespace ModernDrone.Tests
                 CollectionAssert.AreEquivalent(pair.Value, found, pair.Key);
             }
         }
+
+        // ---------------------------------------------------------------- flames: soot, heat, fade
+
+        // A one-layer flame recipe in memory, built by the same path the game uses (SimpleVfx.Build).
+        static FxRecipe FlameRecipe(float soot)
+        {
+            var recipe = ScriptableObject.CreateInstance<FxRecipe>();
+            recipe.layers = new[] { new FxLayer { kind = FxLayerKind.Flames, soot = soot, intensity = 1f, size = 2.4f, rate = 14f, lifetime = 1.1f } };
+            return recipe;
+        }
+
+        // The flame child of a built recipe: Build names each child by its layer's kind and index.
+        static ParticleSystem FlamesSystem(GameObject built, FxRecipe recipe)
+        {
+            int index = System.Array.FindIndex(recipe.layers, l => l != null && l.kind == FxLayerKind.Flames);
+            var child = built.transform.Find(FxLayerKind.Flames + "_" + index);
+            Assert.IsNotNull(child, "a flame layer builds one child named by its kind and index");
+            return child.GetComponent<ParticleSystem>();
+        }
+
+        [Test]
+        public void FireRecipesCarryFlameSoot()
+        {
+            var lib = FxLibrary.Instance;
+            Assert.IsNotNull(lib, "Resources/FxLibrary (Modern Drone/Setup/Build Substance Assets)");
+            var subs = SubstanceLibrary.Instance;
+            var fires = new[] { lib.fire, lib.fireGrey, subs.diesel.fire, subs.gasoline.fire, subs.jetFuel.fire, subs.oil.fire, subs.rocketMotor.fire };
+            foreach (var r in fires)
+            {
+                Assert.IsNotNull(r);
+                var built = SimpleVfx.Build(r);
+                try
+                {
+                    var soot = FlamesSystem(built, r).customData.GetVector(ParticleSystemCustomData.Custom1, 1);
+                    Assert.Greater(soot.Evaluate(1f, 0f), 0f, $"{r.name}: the flame tips should darken as they cool");
+                }
+                finally { Object.DestroyImmediate(built); }
+            }
+        }
+
+        [Test]
+        public void FlameSootRisesAsTheGasCools()
+        {
+            var recipe = FlameRecipe(0.8f);
+            var built = SimpleVfx.Build(recipe);
+            try
+            {
+                var soot = FlamesSystem(built, recipe).customData.GetVector(ParticleSystemCustomData.Custom1, 1);
+                float prev = soot.Evaluate(0f, 0f);
+                Assert.Less(prev, 0.1f * soot.Evaluate(1f, 0f), "clean gas at birth");
+                for (int i = 1; i <= 10; i++)
+                {
+                    float v = soot.Evaluate(i / 10f, 0f);
+                    Assert.GreaterOrEqual(v, prev - 1e-4f, $"soot should not fall at {i / 10f:0.0} of life");
+                    prev = v;
+                }
+                Assert.Greater(soot.Evaluate(1f, 0f), soot.Evaluate(0.5f, 0f), "sooty by the tip");
+            }
+            finally
+            {
+                Object.DestroyImmediate(built);
+                Object.DestroyImmediate(recipe);
+            }
+        }
+
+        [Test]
+        public void FlameHeatFallsAwayFromTheBase()
+        {
+            var recipe = FlameRecipe(0f);
+            var built = SimpleVfx.Build(recipe);
+            try
+            {
+                var heat = FlamesSystem(built, recipe).customData.GetVector(ParticleSystemCustomData.Custom1, 0);
+                float birth = heat.Evaluate(0f, 0f), mid = heat.Evaluate(0.5f, 0f), tip = heat.Evaluate(1f, 0f);
+                Assert.Greater(birth, 0f);
+                Assert.Less(mid, 0.5f * birth, "the base glows well above the middle of the flame");
+                Assert.Less(tip, mid, "the tip is dimmer than the middle");
+                float prev = birth;
+                for (int i = 1; i <= 10; i++)
+                {
+                    float v = heat.Evaluate(i / 10f, 0f);
+                    Assert.LessOrEqual(v, prev + 1e-4f, $"heat should not rise at {i / 10f:0.0} of life");
+                    prev = v;
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(built);
+                Object.DestroyImmediate(recipe);
+            }
+        }
+
+        [Test]
+        public void FlamesHoldTheirOpacityThenGoOut()
+        {
+            var recipe = FlameRecipe(0f);
+            var built = SimpleVfx.Build(recipe);
+            try
+            {
+                var color = FlamesSystem(built, recipe).colorOverLifetime.color;
+                Assert.Greater(color.Evaluate(0.5f, 0f).a, 0.99f, "still fully opaque at mid-life, not fading from birth");
+                Assert.Less(color.Evaluate(1f, 0f).a, 0.01f, "gone by the end of its life");
+            }
+            finally
+            {
+                Object.DestroyImmediate(built);
+                Object.DestroyImmediate(recipe);
+            }
+        }
     }
 }

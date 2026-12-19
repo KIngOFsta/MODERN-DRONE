@@ -15,3 +15,5 @@ and where it landed (branch, commit, PR). Workers append; nobody rewrites histor
 
 - Reverted a wrong "fix": the fixed-wing current law is linear by design, not cubic. Replaced its test with an efficiency check. Logged the Hornet endurance mismatch, the broken -benchmarkFx A/B column, the unverifiable flicker constant and the per-light wind evaluation
 - Review caught the efficiency test guarding nothing: extracted DroneController.PusherCurrent so the test calls production code, added a linearity test, corrected three overstated claims in the docs
+- Effects inventory landed: the soot and six-way machinery is already there and simply unfed; two builders dispatched (flame soot/fade/heat curve, duplicate vent flames)
+- Reviewer found a blocking regression: ended fires reserved their openings and cap slots for the 20 s FxEffect linger, starving new fires; sent back for fix

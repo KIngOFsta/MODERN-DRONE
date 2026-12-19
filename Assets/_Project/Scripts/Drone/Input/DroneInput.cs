@@ -28,6 +28,7 @@ namespace ModernDrone.Drone
         FlightMode _mode;
         float _heldThrottle;      // keyboard / incremental gamepad throttle
         Vector2 _mouseStick;      // x = roll, y = pitch
+        DroneInputState _lastCommand; // what the drone was last sent; the console keeps throttle, arm and mode from it
 
         public InputSource ActiveSource { get; private set; }
 
@@ -52,6 +53,7 @@ namespace ModernDrone.Drone
         void Awake()
         {
             _mode = ControlSettings.Current.startMode;
+            _lastCommand.mode = _mode;
             ActiveSource = ResolveSource(ControlSettings.Current.device, ControlInput.PreferredJoystick, Gamepad.current);
         }
 
@@ -103,10 +105,16 @@ namespace ModernDrone.Drone
             _armToggle = false;
             _heldThrottle = 0f;
             _mouseStick = Vector2.zero;
+            // The command the console keeps sending starts from the same place: disarmed, zero throttle.
+            _lastCommand = new DroneInputState { mode = _mode };
         }
 
         /// <summary>An aeroplane is released at cruise speed: the held throttle (keyboard, incremental pad) starts at cruise.</summary>
-        void HoldCruiseThrottle() => _heldThrottle = drone.HoverThrottle;
+        void HoldCruiseThrottle()
+        {
+            _heldThrottle = drone.HoverThrottle;
+            _lastCommand.throttle = _heldThrottle; // the console keeps this throttle too, not the zero of the last reset
+        }
 
         void Update()
         {
@@ -114,6 +122,16 @@ namespace ModernDrone.Drone
             if (GamePause.IsPaused)
             {
                 ReleaseCursor();
+                return;
+            }
+            // The developer console takes the keys while it is open: typing must not fly the drone. The drone is still
+            // given a command every frame (the game is not paused), so the stick centres instead of holding its last
+            // deflection; throttle, arm switch and mode stay as they were.
+            if (ControlInput.TextEntryOpen)
+            {
+                _mouseStick = Vector2.zero;
+                ReleaseCursor();
+                drone.SetInput(DroneInputState.Centred(_lastCommand));
                 return;
             }
 
@@ -156,6 +174,7 @@ namespace ModernDrone.Drone
             if (ActiveSource == InputSource.KeyboardMouse) CaptureCursor();
             else ReleaseCursor();
 
+            _lastCommand = state;
             drone.SetInput(state);
         }
 

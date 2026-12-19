@@ -227,5 +227,43 @@ namespace ModernDrone.Tests
             Assert.Less(FxLight.Curve(FxLight.Mode.Flash, 0.15f, 0.12f, 0f), 0.05f);
             Assert.AreEqual(0f, FxLight.Curve(FxLight.Mode.Glow, 0.5f, 0.4f, 0f));
         }
+
+        [Test]
+        public void CloudListStaysBoundedAndKeepsTheNewest()
+        {
+            SmokeVolumes.Clear();
+            try
+            {
+                Vector3 last = Vector3.zero;
+                for (int i = 0; i < SmokeVolumes.MaxVolumes * 3; i++)
+                {
+                    last = new Vector3(i, 0f, 0f);
+                    SmokeVolumes.Add(SmokeVolumes.Cloud(SmokeVolumes.Kind.GroundBurst, last, 1f, 0f, Vector3.zero), 0f);
+                }
+                Assert.AreEqual(SmokeVolumes.MaxVolumes, SmokeVolumes.Volumes.Count);
+                Assert.AreEqual(last, SmokeVolumes.Volumes[SmokeVolumes.Volumes.Count - 1].centre);
+            }
+            finally { SmokeVolumes.Clear(); }
+        }
+
+        [Test]
+        public void FullCloudListDropsTheThinnestCloudNotTheOldest()
+        {
+            SmokeVolumes.Clear();
+            try
+            {
+                // The oldest cloud is a big, thick ground burst; the rest are thin era puffs.
+                SmokeVolumes.Add(SmokeVolumes.Cloud(SmokeVolumes.Kind.GroundBurst, Vector3.zero, 8f, 0f, Vector3.zero), 0f);
+                for (int i = 1; i < SmokeVolumes.MaxVolumes; i++)
+                    SmokeVolumes.Add(SmokeVolumes.Cloud(SmokeVolumes.Kind.Era, new Vector3(i, 0f, 0f), 0.1f, 0f, Vector3.zero), 0f);
+                SmokeVolumes.Add(SmokeVolumes.Cloud(SmokeVolumes.Kind.Era, new Vector3(-1f, 0f, 0f), 0.1f, 0f, Vector3.zero), 0f);
+                Assert.AreEqual(SmokeVolumes.MaxVolumes, SmokeVolumes.Volumes.Count);
+                Assert.AreEqual(Vector3.zero, SmokeVolumes.Volumes[0].centre, "the thick, old cloud survives");
+                // All the puffs weigh the same, so the first of them (the one that started first) is the one that goes.
+                Assert.AreEqual(new Vector3(2f, 0f, 0f), SmokeVolumes.Volumes[1].centre);
+                Assert.AreEqual(new Vector3(-1f, 0f, 0f), SmokeVolumes.Volumes[SmokeVolumes.Volumes.Count - 1].centre);
+            }
+            finally { SmokeVolumes.Clear(); }
+        }
     }
 }

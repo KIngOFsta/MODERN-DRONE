@@ -42,7 +42,9 @@ namespace ModernDrone.Drone
         YawRight,
         ThrottleCut,
         /// <summary>Restart the current mission (appended last: saved bindings are stored by enum value).</summary>
-        Restart
+        Restart,
+        /// <summary>Open or close the developer console (appended last: saved bindings are stored by enum value).</summary>
+        DevConsole
     }
 
     /// <summary>Calibrated analog axis of a joystick-class device (RC transmitter, HOTAS...).</summary>
@@ -126,7 +128,7 @@ namespace ModernDrone.Drone
 
         /// <summary>Bumped when defaults change in a way saved files must be migrated.</summary>
         public int version = CurrentVersion;
-        public const int CurrentVersion = 8;
+        public const int CurrentVersion = 9;
 
         public ControlDevice device = ControlDevice.Auto;
         [Tooltip("Display name of the preferred joystick; empty = first found.")]
@@ -237,6 +239,8 @@ namespace ModernDrone.Drone
             new ActionBinding(PilotAction.YawRight, "<Keyboard>/d", ""),
             new ActionBinding(PilotAction.ThrottleCut, "<Keyboard>/x", ""),
             new ActionBinding(PilotAction.Restart, "<Keyboard>/f5", "<Gamepad>/buttonNorth"),
+            // Backquote (the key above Tab) is free: Esc is Pause and F5 is Restart. No gamepad button by default.
+            new ActionBinding(PilotAction.DevConsole, "<Keyboard>/backquote", ""),
         };
 
         public ActionBinding Binding(PilotAction action)
@@ -310,6 +314,9 @@ namespace ModernDrone.Drone
             // pause - so the mouse could only ever flick the drone. It now holds where the pilot leaves it, as a
             // stick with the springs out, and the middle button centres it.
             if (s.version < 8 && Mathf.Approximately(s.mouseReturn, 2.5f)) s.mouseReturn = 0f;
+            // v9: the developer console key is a new action. Binding() stores its default in the saved list, so the
+            // key is written to the file the next time it is saved and the pilot can rebind it like any other.
+            if (s.version < 9) s.Binding(PilotAction.DevConsole);
             s.version = CurrentVersion;
             return s;
         }

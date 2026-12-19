@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using ModernDrone.Core;
+using ModernDrone.Drone;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -130,21 +131,17 @@ namespace ModernDrone.UI
         public MenuNav ReadNav()
         {
             var nav = new MenuNav();
-            var kb = Keyboard.current;
             var gp = Gamepad.current;
 
             Vector2Int dir = Vector2Int.zero;
-            if (kb != null)
-            {
-                if (kb.upArrowKey.isPressed) dir.y = 1;
-                if (kb.downArrowKey.isPressed) dir.y = -1;
-                if (kb.leftArrowKey.isPressed) dir.x = -1;
-                if (kb.rightArrowKey.isPressed) dir.x = 1;
-                nav.confirm |= kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame;
-                nav.back |= kb.escapeKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame;
-                nav.tabPrev |= kb.qKey.wasPressedThisFrame;
-                nav.tabNext |= kb.eKey.wasPressedThisFrame;
-            }
+            if (ControlInput.KeyIsHeld(Key.UpArrow)) dir.y = 1;
+            if (ControlInput.KeyIsHeld(Key.DownArrow)) dir.y = -1;
+            if (ControlInput.KeyIsHeld(Key.LeftArrow)) dir.x = -1;
+            if (ControlInput.KeyIsHeld(Key.RightArrow)) dir.x = 1;
+            nav.confirm |= ControlInput.KeyWasPressed(Key.Enter) || ControlInput.KeyWasPressed(Key.NumpadEnter);
+            nav.back |= ControlInput.KeyWasPressed(Key.Escape) || ControlInput.KeyWasPressed(Key.Backspace);
+            nav.tabPrev |= ControlInput.KeyWasPressed(Key.Q);
+            nav.tabNext |= ControlInput.KeyWasPressed(Key.E);
             if (gp != null)
             {
                 Vector2 stick = gp.leftStick.ReadValue();

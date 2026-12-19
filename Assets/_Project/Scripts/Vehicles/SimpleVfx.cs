@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using ModernDrone.Core;
 using UnityEngine;
 
@@ -54,10 +54,12 @@ namespace ModernDrone.Vehicles
             string key = Register(recipe);
             var fx = FxPool.Spawn(key, position, rotation, parent);
             fx.SetScale(scale, rateScale);
+            ScaleBursts(fx, scale);
             fx.Lifetime = recipe.looping ? 0f : recipe.lifetime + Mathf.Max(0f, seconds);
             if (_delayed.Remove(fx)) Delay(fx, 0f);
             if (seconds > 0f) SetDurations(fx, recipe, seconds);
             ApplyQuality(fx, recipe);
+            ApplyBudgets(fx);
             SetWind(fx);
             bool sustained = recipe.looping || seconds > 0f;
             var bank = recipe.sound;
@@ -244,6 +246,37 @@ namespace ModernDrone.Vehicles
             }
         }
 
+        /// <summary>Sets every layer's particle budget for the quality now in force (a pooled template may predate a settings change).</summary>
+        static void ApplyBudgets(FxEffect fx)
+        {
+            foreach (var ps in fx.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                var layer = LayerOf(fx, ps);
+                if (layer == null) continue;
+                var main = ps.main;
+                main.maxParticles = Budget(layer);
+            }
+        }
+
+        /// <summary>
+        /// Ground-contact bursts (clods, the dust ring) grow with the blast: <see cref="GroundBurstCount"/>. FxEffect.SetScale
+        /// leaves burst counts alone, so this runs after it on every Play, and it resets them to the authored count at scale 1.
+        /// Every other layer keeps its authored burst. Uses the same <see cref="Budget"/> as <see cref="ApplyBudgets"/>, so the
+        /// burst never asks for more particles than the system's maxParticles allows.
+        /// </summary>
+        static void ScaleBursts(FxEffect fx, float scale)
+        {
+            foreach (var ps in fx.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                var layer = LayerOf(fx, ps);
+                if (layer == null || layer.count <= 0 || !IsGroundContact(layer)) continue;
+                Burst(ps, GroundBurstCount(layer.count, scale, Budget(layer)), layer.delay);
+            }
+        }
+
+        /// <summary>Layers that throw up the ground under a burst: the clods, and the dust ring rolling out along it.</summary>
+        static bool IsGroundContact(FxLayer l) => l.kind == FxLayerKind.Clods || (l.kind == FxLayerKind.Smoke && l.groundRing);
+
         // ---------------------------------------------------------------- templates
 
         static readonly Dictionary<FxRecipe, string> _keys = new Dictionary<FxRecipe, string>();
@@ -342,7 +375,7 @@ namespace ModernDrone.Vehicles
         /// <summary>White-hot burst sprite.</summary>
         static ParticleSystem Flash(Transform root, string name, FxLayer l)
         {
-            var ps = Emitter(root, name, Mat(l, FxAssets.Flash), false, 4);
+            var ps = Emitter(root, name, Mat(l, FxAssets.Flash), false, Budget(l));
             var main = ps.main;
             main.startLifetime = l.lifetime;
             main.startSpeed = 0f;
@@ -358,7 +391,7 @@ namespace ModernDrone.Vehicles
         /// <summary>Lit, glowing gas cooling into soot (simulated flipbook): each frame is the whole fireball, so a few copies.</summary>
         static ParticleSystem Fireball(Transform root, string name, FxLayer l)
         {
-            var ps = Emitter(root, name, Mat(l, FxAssets.Fireball), false, 40);
+            var ps = Emitter(root, name, Mat(l, FxAssets.Fireball), false, Budget(l));
             float k = l.intensity, s = l.soot;
             SixWay(ps, Flipbook.Explosion, heat: new[] { (0f, 1.25f * k), (0.08f, 1.1f * k), (0.25f, 0.7f * k), (0.45f, 0.15f * k), (0.6f, 0f) },
                 soot: new[] { (0f, 0f), (0.3f, 0.5f * s), (1f, s) });
@@ -380,7 +413,7 @@ namespace ModernDrone.Vehicles
         /// <summary>Ring of bent light racing out with the blast front (size = radius it reaches).</summary>
         static ParticleSystem ShockRing(Transform root, string name, FxLayer l)
         {
-            var ps = Emitter(root, name, FxAssets.ShockRing, false, 2);
+            var ps = Emitter(root, name, FxAssets.ShockRing, false, Budget(l));
             var main = ps.main;
             main.startLifetime = l.lifetime;
             main.startSpeed = 0f;
@@ -398,7 +431,7 @@ namespace ModernDrone.Vehicles
         /// <summary>Incandescent fragments and molten metal: streaks falling under gravity, bouncing off the ground and hulls.</summary>
         static ParticleSystem Sparks(Transform root, string name, FxLayer l)
         {
-            var ps = Emitter(root, name, Mat(l, FxAssets.Sparks), false, 160);
+            var ps = Emitter(root, name, Mat(l, FxAssets.Sparks), false, Budget(l));
             var main = ps.main;
             main.startLifetime = new ParticleSystem.MinMaxCurve(Mathf.Min(0.2f, l.lifetime), l.lifetime);
             main.startSpeed = new ParticleSystem.MinMaxCurve(SpeedMin(l, 0.3f), l.speed);
@@ -419,7 +452,7 @@ namespace ModernDrone.Vehicles
         /// <summary>Glowing grains: burning propellant and hot debris thrown out (burst), or rising from a fire (continuous).</summary>
         static ParticleSystem Embers(Transform root, string name, FxLayer l, bool looping)
         {
-            var ps = Emitter(root, name, Mat(l, FxAssets.Embers), Loops(l, looping), 120);
+            var ps = Emitter(root, name, Mat(l, FxAssets.Embers), Loops(l, looping), Budget(l));
             var main = ps.main;
             main.startLifetime = new ParticleSystem.MinMaxCurve(l.lifetime * 0.4f, l.lifetime);
             main.startSpeed = new ParticleSystem.MinMaxCurve(SpeedMin(l, 0.33f), l.speed);
@@ -445,7 +478,7 @@ namespace ModernDrone.Vehicles
         /// <summary>Earth clods thrown in a cone by a ground burst, tumbling and bouncing.</summary>
         static ParticleSystem Clods(Transform root, string name, FxLayer l)
         {
-            var ps = Emitter(root, name, Mat(l, FxAssets.Clods), false, 90);
+            var ps = Emitter(root, name, Mat(l, FxAssets.Clods), false, Budget(l));
             var main = ps.main;
             main.startLifetime = new ParticleSystem.MinMaxCurve(l.lifetime * 0.5f, l.lifetime);
             main.startSpeed = new ParticleSystem.MinMaxCurve(SpeedMin(l, 0.35f), l.speed);
@@ -471,7 +504,7 @@ namespace ModernDrone.Vehicles
         static ParticleSystem Smoke(Transform root, string name, FxLayer l, bool looping)
         {
             bool loops = Loops(l, looping);
-            var ps = Emitter(root, name, Mat(l, FxAssets.SmokeHot), loops, 120);
+            var ps = Emitter(root, name, Mat(l, FxAssets.SmokeHot), loops, Budget(l));
             SixWay(ps, Flipbook.Smoke);
             var main = ps.main;
             main.startLifetime = new ParticleSystem.MinMaxCurve(l.lifetime * 0.7f, l.lifetime);
@@ -505,7 +538,7 @@ namespace ModernDrone.Vehicles
         /// <summary>Flame tongues leaning out of the effect's up axis, then rising (hot gas is buoyant whatever the opening's direction).</summary>
         static ParticleSystem Flames(Transform root, string name, FxLayer l, bool looping)
         {
-            var ps = Emitter(root, name, Mat(l, FxAssets.Flame), Loops(l, looping), 60);
+            var ps = Emitter(root, name, Mat(l, FxAssets.Flame), Loops(l, looping), Budget(l));
             float k = l.intensity;
             SixWay(ps, Flipbook.Flame, heat: new[] { (0f, 1.1f * k), (0.5f, 1f * k), (1f, 0.5f * k) });
             var main = ps.main;
@@ -534,7 +567,7 @@ namespace ModernDrone.Vehicles
         /// <summary>Roaring flame jet along the effect's up axis.</summary>
         static ParticleSystem Jet(Transform root, string name, FxLayer l, bool looping)
         {
-            var ps = Emitter(root, name, Mat(l, FxAssets.Flame), Loops(l, looping), 160);
+            var ps = Emitter(root, name, Mat(l, FxAssets.Flame), Loops(l, looping), Budget(l));
             float k = l.intensity;
             // A torch sprite is the whole jet (Art/VFX/Flipbooks/torch): a few tall, upright, overlapping columns.
             bool torch = l.material == FxMaterial.Torch;
@@ -561,7 +594,7 @@ namespace ModernDrone.Vehicles
         /// <summary>Heat shimmer over a fire.</summary>
         static ParticleSystem Haze(Transform root, string name, FxLayer l)
         {
-            var ps = Emitter(root, name, FxAssets.Haze, l.duration <= 0f, 12);
+            var ps = Emitter(root, name, FxAssets.Haze, l.duration <= 0f, Budget(l));
             var main = ps.main;
             main.startLifetime = l.lifetime;
             main.startSpeed = new ParticleSystem.MinMaxCurve(SpeedMin(l, 0.5f), l.speed);
@@ -597,7 +630,7 @@ namespace ModernDrone.Vehicles
         static GameObject BuildLeaves()
         {
             var root = new GameObject("VFX_Leaves");
-            var ps = Emitter(root.transform, "Leaves", FxAssets.Leaves, false, 80);
+            var ps = Emitter(root.transform, "Leaves", FxAssets.Leaves, false, LeafBudget);
             var main = ps.main;
             main.startLifetime = new ParticleSystem.MinMaxCurve(4f, 8f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(1f, 4f);
@@ -635,7 +668,7 @@ namespace ModernDrone.Vehicles
         /// <summary>Smoke trail of a hot fragment (pooled with the fragment).</summary>
         internal static ParticleSystem DebrisTrail(Transform parent)
         {
-            var ps = Emitter(parent, "Trail", FxAssets.SmokeHot, true, 60);
+            var ps = Emitter(parent, "Trail", FxAssets.SmokeHot, true, TrailBudget);
             SixWay(ps, Flipbook.Smoke);
             var main = ps.main;
             main.startLifetime = new ParticleSystem.MinMaxCurve(1.5f, 2.5f);
@@ -835,6 +868,63 @@ namespace ModernDrone.Vehicles
             if (max <= 0f) return new ParticleSystem.MinMaxCurve(0f);
             foreach (var k in keys) c.AddKey(k.t, k.v / max);
             return new ParticleSystem.MinMaxCurve(max, c);
+        }
+
+        // ---------------------------------------------------------------- particle budgets
+
+        /// <summary>
+        /// Built-in particle budget of a layer kind, used when the layer's <see cref="FxLayer.maxParticles"/> is 0 (the standard
+        /// assets were saved before the field existed). Look-and-performance values, deliberately abstract, no public source;
+        /// smoke, sparks, embers and flames were raised so that they read as dense.
+        /// </summary>
+        static int DefaultBudget(FxLayerKind kind) => kind switch
+        {
+            FxLayerKind.Flash => 4,
+            FxLayerKind.Fireball => 40,
+            FxLayerKind.ShockRing => 2,
+            FxLayerKind.Sparks => 240,
+            FxLayerKind.Embers => 200,
+            FxLayerKind.Clods => 240,
+            FxLayerKind.Smoke => 200,
+            FxLayerKind.Flames => 120,
+            FxLayerKind.Jet => 160,
+            FxLayerKind.Haze => 12,
+            _ => 1, // Light: no particles
+        };
+
+        // Leaves and the debris trail are not recipe layers: fixed budgets, not scaled by quality.
+        const int LeafBudget = 80, TrailBudget = 60;
+
+        /// <summary>
+        /// Share of a layer's budget kept at each effects quality (1 low, 2 medium, 3 high): 35 %, 65 %, 100 %. Deliberately
+        /// abstract, a density against frame-time trade picked by eye; no public source.
+        /// </summary>
+        static float QualityShare(int quality) => quality >= 3 ? 1f : quality == 2 ? 0.65f : 0.35f;
+
+        /// <summary>A layer's particle budget at the quality now in force: its own maxParticles, or the kind's default, scaled.</summary>
+        static int Budget(FxLayer l) =>
+            Mathf.Max(1, Mathf.RoundToInt((l.maxParticles > 0 ? l.maxParticles : DefaultBudget(l.kind)) * QualityShare(FxRecipe.Quality)));
+
+        /// <summary>
+        /// Exponent of a ground burst's clod and dust count on the blast scale. Deliberately abstract: a look and frame-time
+        /// balance, no public figure behind it. 1 makes the count follow the blast's linear size (the ring it throws up grows
+        /// with its radius, so the clods stay as dense along it). Scale is the cube root of the charge, so the count goes as
+        /// charge^(1/3): sub-linear in the charge, where the ejecta mass would be linear. Raising it steepens the growth;
+        /// the layer's budget caps it either way.
+        /// </summary>
+        public const float GroundCountExponent = 1f;
+
+        /// <summary>
+        /// How many clods (or ring puffs) a ground burst of blast <paramref name="scale"/> throws: the authored count times
+        /// scale^<see cref="GroundCountExponent"/>, at least one, and never more than <paramref name="budget"/> (the layer's
+        /// particle budget, the ceiling that keeps a big blast from running away). At scale 1 it is the authored count, unless
+        /// that already exceeds the budget.
+        /// </summary>
+        public static int GroundBurstCount(int authored, float scale, int budget)
+        {
+            if (authored <= 0) return 0;
+            float grown = authored * Mathf.Pow(Mathf.Max(0f, scale), GroundCountExponent);
+            return Mathf.Clamp(Mathf.RoundToInt(grown), 1, Mathf.Max(1, budget));
         }
 
         static ParticleSystem Emitter(Transform parent, string name, Material material, bool looping, int maxParticles)

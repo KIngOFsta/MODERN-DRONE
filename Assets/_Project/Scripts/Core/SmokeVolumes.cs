@@ -71,6 +71,13 @@ namespace ModernDrone.Core
         public const float SeeThreshold = 0.35f;
         /// <summary>A thermal sight looking within this angle of a burst's flash is whited out (abstract).</summary>
         public const float DazzleAngle = 10f;
+        /// <summary>
+        /// Most clouds live at once (abstract balance cap, no public figure). Every sight query walks all of them, and
+        /// the interceptor asks at 250 Hz, so the list cannot grow with every blast; past this the least useful cloud
+        /// goes (see <see cref="LeastUseful"/>). Cost per query is 8 samples per cloud, so 32 is about 64k samples/s
+        /// per observer at the cap.
+        /// </summary>
+        public const int MaxVolumes = 32;
 
         static readonly List<Volume> _volumes = new List<Volume>();
         static readonly List<Flash> _flashes = new List<Flash>();
@@ -118,7 +125,40 @@ namespace ModernDrone.Core
 
         public static void Add(Kind kind, Vector3 centre, float size) => Add(Cloud(kind, centre, size, Time.time, Wind.Current));
 
-        public static void Add(Volume v) => _volumes.Add(v);
+        public static void Add(Volume v) => Add(v, Time.time);
+
+        /// <summary>
+        /// Adds a cloud at <paramref name="time"/>. At <see cref="MaxVolumes"/> the least useful cloud is dropped to make
+        /// room, so the new one is always kept.
+        /// </summary>
+        public static void Add(Volume v, float time)
+        {
+            while (_volumes.Count >= MaxVolumes) _volumes.RemoveAt(LeastUseful(time));
+            _volumes.Add(v);
+        }
+
+        /// <summary>
+        /// The cloud that matters least for sight at <paramref name="time"/>: the smallest optical depth straight through
+        /// its middle, which is density times radius (the density falls linearly to the rim, so the chord through the
+        /// centre integrates to exactly radius x density). A cloud already spent weighs 0 and goes first; ties go to the
+        /// one that started first.
+        /// </summary>
+        static int LeastUseful(float time)
+        {
+            int victim = 0;
+            float least = float.MaxValue;
+            for (int i = 0; i < _volumes.Count; i++)
+            {
+                var v = _volumes[i];
+                float weight = v.DensityAt(time) * v.RadiusAt(time);
+                if (weight < least || (weight == least && v.start < _volumes[victim].start))
+                {
+                    least = weight;
+                    victim = i;
+                }
+            }
+            return victim;
+        }
 
         /// <summary>
         /// Replaces the sphere of one long-lived source (a burning vehicle's smoke column, moved and refreshed as it
@@ -133,7 +173,7 @@ namespace ModernDrone.Core
             };
             for (int i = 0; i < _volumes.Count; i++)
                 if (_volumes[i].owner == owner) { _volumes[i] = v; return; }
-            _volumes.Add(v);
+            Add(v, v.start);
         }
 
         /// <summary>A burst's flash whites out thermal sights looking at it for a few seconds (1-3 s by charge size).</summary>

@@ -85,6 +85,8 @@ namespace ModernDrone.Core
         public bool groundRing;
         [Tooltip("Lowest graphics quality that draws this layer (0 = always, 3 = high only).")]
         [Range(0, 3)] public int minQuality;
+        [Tooltip("Particle budget: most particles alive at once (0 = the built-in default for this kind). Full at the top quality, less below it.")]
+        public int maxParticles;
     }
 
     /// <summary>
@@ -123,7 +125,7 @@ namespace ModernDrone.Core
         [Header("Sound")]
         public SoundBank sound;
 
-        /// <summary>Effects quality, 1..3 (ControlSettings.effectsQuality via GraphicsQuality; layers above it are skipped).</summary>
+        /// <summary>Effects quality, 1..3 (ControlSettings.effectsQuality via GraphicsQuality; layers above it are skipped, and each layer's particle budget shrinks).</summary>
         public static int Quality = 3;
 
         public SmokeVolumes.Kind ObscurationKind => obscures switch

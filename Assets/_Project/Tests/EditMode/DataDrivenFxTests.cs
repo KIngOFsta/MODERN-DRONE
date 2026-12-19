@@ -308,6 +308,33 @@ namespace ModernDrone.Tests
         }
 
         [Test]
+        public void ExplicitLayerBudgetIsFullAtTopQualityAndLessBelow()
+        {
+            var recipe = ScriptableObject.CreateInstance<FxRecipe>();
+            recipe.layers = new[] { new FxLayer { kind = FxLayerKind.Smoke, maxParticles = 50, rate = 20f, lifetime = 3f } };
+            int saved = FxRecipe.Quality;
+            int Budget(int quality)
+            {
+                FxRecipe.Quality = quality;
+                var go = SimpleVfx.Build(recipe);
+                try { return go.GetComponentInChildren<ParticleSystem>().main.maxParticles; }
+                finally { Object.DestroyImmediate(go); }
+            }
+            try
+            {
+                Assert.AreEqual(50, Budget(3));
+                int medium = Budget(2), low = Budget(1);
+                Assert.Less(low, medium);
+                Assert.Less(medium, 50);
+            }
+            finally
+            {
+                FxRecipe.Quality = saved;
+                Object.DestroyImmediate(recipe);
+            }
+        }
+
+        [Test]
         public void EveryVehiclePrefabPassesTheFxValidator()
         {
             var guids = AssetDatabase.FindAssets("t:Prefab", new[] { "Assets/_Project/Prefabs/Vehicles" });

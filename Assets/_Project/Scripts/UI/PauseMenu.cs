@@ -43,6 +43,8 @@ namespace ModernDrone.UI
 
         void Update()
         {
+            // The developer console takes the keys while it is open: Esc closes it, it does not open this menu.
+            if (ControlInput.TextEntryOpen) return;
             if (!GamePause.IsPaused)
             {
                 if (ControlInput.WasPressed(PilotAction.Pause))

@@ -539,8 +539,13 @@ namespace ModernDrone.Vehicles
         static ParticleSystem Flames(Transform root, string name, FxLayer l, bool looping)
         {
             var ps = Emitter(root, name, Mat(l, FxAssets.Flame), Loops(l, looping), Budget(l));
-            float k = l.intensity;
-            SixWay(ps, Flipbook.Flame, heat: new[] { (0f, 1.1f * k), (0.5f, 1f * k), (1f, 0.5f * k) });
+            float k = l.intensity, s = l.soot;
+            // Look values, deliberately abstract, no public source: the heat is meant to read as a bright base fading into
+            // a dark plume, so it falls to about a quarter by mid-life and to about a tenth at the tip. The soot follows the fireball's
+            // curve: clean gas at birth, sooty by the end, so a flame tip darkens into smoke instead of staying lit.
+            SixWay(ps, Flipbook.Flame,
+                heat: new[] { (0f, 1.1f * k), (0.25f, 0.6f * k), (0.5f, 0.3f * k), (1f, 0.1f * k) },
+                soot: new[] { (0f, 0f), (0.3f, 0.5f * s), (1f, s) });
             var main = ps.main;
             main.startLifetime = new ParticleSystem.MinMaxCurve(l.lifetime * 0.55f, l.lifetime);
             main.startSpeed = new ParticleSystem.MinMaxCurve(SpeedMin(l, 0.4f), l.speed);
@@ -551,6 +556,9 @@ namespace ModernDrone.Vehicles
             Continuous(ps, l);
             Spread(ps, l);
             Grow(ps, 0.8f, 1.1f);
+            // Look values, deliberately abstract, no public source: a flame tip goes out quickly rather than drifting off
+            // like smoke, so it holds full opacity to 60 % of its life and is gone by the end (smoke fades from 35 %, over 65 %).
+            Alpha(ps, 1f, 0f, fadeFrom: 0.6f, fadeIn: 0.05f);
             var vel = ps.velocityOverLifetime;
             vel.enabled = true;
             vel.space = ParticleSystemSimulationSpace.World;

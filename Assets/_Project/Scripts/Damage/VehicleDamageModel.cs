@@ -78,6 +78,9 @@ namespace ModernDrone.Damage
         // T-72s with the turret in place, e.g. youtu.be/gbI1EAPONWs; globalsecurity.org/military/world/russia/t-72-limits.htm).
         bool _vented;
         VehicleFire _pool;
+        // The first fire ever lit. The fire list drops burnt-out fires, so FireOrigin keeps its answer here.
+        VehicleModule _fireOrigin;
+        bool _fireLit;
 
         public string DisplayName => displayName;
         public bool IsDecoy => isDecoy;
@@ -89,7 +92,8 @@ namespace ModernDrone.Damage
         public KillState State { get; private set; }
         public DestructionCause Cause { get; private set; }
         public bool Burning => _fires.Exists(f => !f.Out);
-        public VehicleModule FireOrigin => _fires.Count > 0 ? _fires[0].Source : null;
+        /// <summary>The module whose contents lit the vehicle's first fire (null if none has burned).</summary>
+        public VehicleModule FireOrigin => _fireOrigin;
         /// <summary>The detonation that destroyed the vehicle (module null if none).</summary>
         public Detonation LastDetonation { get; private set; }
 
@@ -201,7 +205,7 @@ namespace ModernDrone.Damage
                 Source = m, Substance = p, Position = m.transform.position,
                 Radius = p.radius, Intensity = p.intensity, Remaining = p.burnSeconds * Mathf.Max(0.2f, m.Load)
             };
-            _fires.Add(fire);
+            AddFire(fire);
             Note($"{DamageNames.Ru(m.Type)}: {(p.violent ? "воспламенение зарядов" : "пожар")}");
             FireStarted?.Invoke(this, fire);
 
@@ -244,6 +248,17 @@ namespace ModernDrone.Damage
             fire.Remaining = 0f;
             if (fire.Source != null) fire.Source.OnFire = false;
             FireEnded?.Invoke(this, fire);
+        }
+
+        /// <summary>Puts a new fire on the list; the first one ever lit is remembered as the origin.</summary>
+        void AddFire(VehicleFire fire)
+        {
+            if (!_fireLit)
+            {
+                _fireOrigin = fire.Source;
+                _fireLit = true;
+            }
+            _fires.Add(fire);
         }
 
         /// <summary>Jet through a fuel tank: atomised fuel flashes, scorching everything close by.</summary>
@@ -353,6 +368,9 @@ namespace ModernDrone.Damage
                 }
             }
 
+            // Burnt-out fires leave the list here; FireEnded was raised for them above. A pool that is still burning stays.
+            _fires.RemoveAll(f => f.Out);
+
             if (hullFire) _hullFireTime += dt;
             if (_hullFireTime >= fireDuration)
             {
@@ -407,7 +425,7 @@ namespace ModernDrone.Damage
                         Radius = PoolRadiusPerLoad * Mathf.Sqrt(_pooledFuel), Remaining = _pooledFuel * PoolBurnSecondsPerLoad
                     };
                     _pooledFuel = 0f;
-                    _fires.Add(_pool);
+                    AddFire(_pool);
                     Note("загорелась разлитая лужа топлива");
                     FireStarted?.Invoke(this, _pool);
                     return;
@@ -424,7 +442,7 @@ namespace ModernDrone.Damage
 
         static float Distance(VehicleModule m, Vector3 p)
         {
-            var col = m.GetComponent<Collider>();
+            var col = m.ModuleCollider;
             return col != null && col.enabled ? Vector3.Distance(col.ClosestPoint(p), p) : Vector3.Distance(m.transform.position, p);
         }
 
@@ -442,7 +460,7 @@ namespace ModernDrone.Damage
             {
                 // The wreck's fuel keeps burning on the ground.
                 var fire = new VehicleFire { Source = fuel, Substance = fuel.Substance, IsPool = true, Position = transform.position, Radius = 4f, Intensity = 1f, Remaining = 60f };
-                _fires.Add(fire);
+                AddFire(fire);
                 FireStarted?.Invoke(this, fire);
             }
         }

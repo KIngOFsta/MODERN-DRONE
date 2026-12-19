@@ -34,6 +34,8 @@ namespace ModernDrone.Damage
         [SerializeField] bool protectedTank;
 
         float _hp = -1f;
+        Collider _collider;
+        bool _colliderFetched;
 
         public ModuleType Type => type;
         public float MaxHp => maxHp;
@@ -55,6 +57,19 @@ namespace ModernDrone.Damage
         /// <summary>What is left now (load times amount), in the substance's unit.</summary>
         public float Remaining => amount * load;
         public bool ProtectedTank => protectedTank;
+        /// <summary>The collider on this module's own object, fetched once on first use: fires query it every tick.</summary>
+        public Collider ModuleCollider
+        {
+            get
+            {
+                if (!_colliderFetched)
+                {
+                    _collider = GetComponent<Collider>();
+                    _colliderFetched = true;
+                }
+                return _collider;
+            }
+        }
         /// <summary>Remaining contents, 0..1 (fuel drains when leaking and burns away when on fire).</summary>
         public float Load { get => load; internal set => load = Mathf.Clamp01(value); }
         public bool Leaking { get; internal set; }

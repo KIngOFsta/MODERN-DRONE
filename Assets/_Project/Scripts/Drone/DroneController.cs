@@ -402,8 +402,7 @@ namespace ModernDrone.Drone
                 _rb.AddForceAtPosition(up * thrust, transform.TransformPoint(QuadMixer.MotorPosition(i, config.ArmOffset)));
 
                 yawTorque += config.yawTorqueCoefficient * QuadMixer.Spin[i] * thrust;
-                // Prop power ~ rpm^3 and rpm ~ V * command, so I = P / V ~ V^2 * command^3: a sagging pack draws less.
-                current += config.maxCurrentPerMotor * _spin[i] * _spin[i] * _spin[i] * sag;
+                current += PropCurrent(config.maxCurrentPerMotor, _spin[i], sag);
             }
             _rb.AddRelativeTorque(0f, yawTorque, 0f);
 
@@ -444,8 +443,35 @@ namespace ModernDrone.Drone
             // Rate damping of wing and tail (abstract gameplay value): a released aeroplane stops rotating.
             float q = 0.5f * SimConstants.AirDensitySeaLevel * vBody.sqrMagnitude;
             _rb.AddRelativeTorque(aero.torque - omegaBody * (q * config.wingArea * 0.01f));
-            _battery.Update(config.maxCurrentPerMotor * _spin[0] * sag, dt);
+            // PusherCurrent is linear, not cubic: see its doc. Checked on the Hornet at its 31 m/s cruise, where
+            // level drag 19.2 N needs throttle 0.32 of the 60 N available, so 596 W of shaft power. Linear draws
+            // 22.4 A = 995 W from the 12S pack, a motor-and-prop efficiency of 60 %. Cubing would draw 2.3 A = 102 W
+            // for the same 596 W out: 584 %, which is impossible. No public source is cited because no published
+            // figure is involved - this is the model's own thrust law checked against itself (CLAUDE.md asks for a
+            // source on real-world figures; the sourcing gap here is the 60 % efficiency, a plausible but unsourced
+            // sanity target). FixedWingTests.CruiseDrawImpliesAPhysicalEfficiency guards it.
+            _battery.Update(PusherCurrent(config.maxCurrentPerMotor, _spin[0], sag), dt);
         }
+
+        /// <summary>
+        /// Battery current of one propeller at normalised command <paramref name="spin"/>.
+        /// Prop power ~ rpm^3 and rpm ~ V * command, so I = P / V ~ V^2 * command^3: a sagging pack draws less.
+        /// <paramref name="sag"/> is the battery's ThrustFactor, (V / V_full)^2, which supplies the V^2 term.
+        /// Quadcopter motors only: their thrust goes as rpm^2. The fixed-wing pusher draws linearly instead, because
+        /// its thrust is linear in the command (see the note in StepFixedWing).
+        /// </summary>
+        internal static float PropCurrent(float maxCurrentPerMotor, float spin, float sag) =>
+            maxCurrentPerMotor * spin * spin * spin * sag;
+
+        /// <summary>
+        /// Battery current of the fixed-wing pusher prop at normalised command <paramref name="spin"/>. Linear, not
+        /// cubic like <see cref="PropCurrent"/>, because the two have different thrust laws: FixedWingAero.Thrust is
+        /// throttle * min(staticThrust, thrustPower / airspeed), so thrust is linear in the command, shaft power
+        /// (thrust * airspeed) is linear in it, and so is the current. The quad's thrust goes as rpm^2 and its power
+        /// as rpm^3, which is why that one cubes. <paramref name="sag"/> is the battery's ThrustFactor.
+        /// </summary>
+        internal static float PusherCurrent(float maxCurrentPerMotor, float spin, float sag) =>
+            maxCurrentPerMotor * spin * sag;
 
         void ApplyDrag()
         {

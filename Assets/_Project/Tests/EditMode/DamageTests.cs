@@ -285,6 +285,27 @@ namespace ModernDrone.Tests
             Assert.AreEqual(DestructionCause.BurnedOut, _model.Cause);
         }
 
+        [Test]
+        public void BurntOutFire_LeavesTheList_BurningOneStays()
+        {
+            var fuel = Add(ModuleType.FuelTank, 1000f, Vector3.zero);
+            var other = Add(ModuleType.FuelTank, 1000f, new Vector3(20f, 0f, 0f));
+            _model.SetRandom(new FixedRandom(0.99));
+            _model.Rebuild();
+            _model.Ignite(fuel);
+            _model.Ignite(other);
+            Assert.AreEqual(2, _model.Fires.Count);
+            var dying = _model.Fires[0];
+            var burning = _model.Fires[1];
+            dying.Remaining = 0.05f; // burns out within the next tick
+            _model.Tick(0.1f);
+            Assert.AreEqual(1, _model.Fires.Count);
+            Assert.AreSame(burning, _model.Fires[0]);
+            Assert.IsFalse(_model.Fires[0].Out);
+            Assert.IsTrue(_model.Burning);
+            Assert.AreSame(fuel, _model.FireOrigin, "the origin is the first fire ever lit, even after it has gone out");
+        }
+
         sealed class FixedRandom : System.Random
         {
             readonly double _v;

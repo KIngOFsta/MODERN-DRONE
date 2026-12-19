@@ -95,27 +95,31 @@ namespace ModernDrone.Editor
                     kind == ExplosionKind.Ground ? blastGround : kind == ExplosionKind.Ammo || kind == ExplosionKind.Armor ? blastMetal
                     : kind == ExplosionKind.Era ? blastEra : blast));
             }
-            var fireBlack = Get<FxRecipe>(FxDir, "Fire_Black", r => Fire(r, new Color(0.11f, 0.1f, 0.095f, 0.9f), fireLoop));
-            var fireGrey = Get<FxRecipe>(FxDir, "Fire_Grey", r => { Fire(r, new Color(0.5f, 0.49f, 0.47f, 0.75f), fireLoop); r.poolSize = 8; });
-            // Petrol burns faster and brighter than diesel (Babrauskas m''inf 0.055 vs ~0.045 kg/m2 s), as sooty.
-            var fireGasoline = Get<FxRecipe>(FxDir, "Fire_Gasoline", r =>
+            // Soot of the flame tips as they cool, 0..1. Look values, deliberately abstract: no published soot yield for diesel
+            // or rubber was found, so none is cited. Diesel, oil and kerosene smoke heavily, petrol less, a rocket motor's white
+            // smoke hardly at all. FlameSoot is applied to Get's result, so the value also reaches a recipe kept on disk.
+            var fireBlack = FlameSoot(Get<FxRecipe>(FxDir, "Fire_Black", r => Fire(r, new Color(0.11f, 0.1f, 0.095f, 0.9f), fireLoop)), 0.85f);
+            var fireGrey = FlameSoot(Get<FxRecipe>(FxDir, "Fire_Grey", r => { Fire(r, new Color(0.5f, 0.49f, 0.47f, 0.75f), fireLoop); r.poolSize = 8; }), 0.2f);
+            // Petrol burns faster and brighter than diesel (Babrauskas m''inf 0.055 vs ~0.045 kg/m2 s: burn rate only). Its lighter
+            // soot (0.6 here, against 0.85 for diesel) is a look decision, not sourced: no public soot yield was found to cite.
+            var fireGasoline = FlameSoot(Get<FxRecipe>(FxDir, "Fire_Gasoline", r =>
             {
                 Fire(r, new Color(0.12f, 0.11f, 0.1f, 0.9f), fireLoop);
                 r.layers[0].size = 2.6f; r.layers[0].rate = 18f; r.layers[0].intensity = 1.15f; r.poolSize = 6;
-            });
-            var fireKerosene = Get<FxRecipe>(FxDir, "Fire_Kerosene", r => { Fire(r, new Color(0.14f, 0.13f, 0.12f, 0.85f), fireLoop); r.poolSize = 6; });
+            }), 0.6f);
+            var fireKerosene = FlameSoot(Get<FxRecipe>(FxDir, "Fire_Kerosene", r => { Fire(r, new Color(0.14f, 0.13f, 0.12f, 0.85f), fireLoop); r.poolSize = 6; }), 0.75f);
             // Lubricating oil: hard to light, low flames, very thick black smoke.
-            var fireOil = Get<FxRecipe>(FxDir, "Fire_Oil", r =>
+            var fireOil = FlameSoot(Get<FxRecipe>(FxDir, "Fire_Oil", r =>
             {
                 Fire(r, new Color(0.08f, 0.075f, 0.07f, 0.95f), fireLoop);
                 r.layers[0].size = 1.8f; r.layers[0].rate = 10f; r.layers[0].intensity = 0.9f; r.layers[2].rate = 7f; r.poolSize = 6;
-            });
+            }), 0.9f);
             // Burning rocket motors: fierce, whitish flame and dense white smoke (cook-off footage of MLRS launchers).
-            var fireRocket = Get<FxRecipe>(FxDir, "Fire_Rocket", r =>
+            var fireRocket = FlameSoot(Get<FxRecipe>(FxDir, "Fire_Rocket", r =>
             {
                 Fire(r, new Color(0.82f, 0.82f, 0.8f, 0.9f), rocketMotor);
                 r.layers[0].intensity = 1.3f; r.layers[0].rate = 18f; r.layers[2].size = 3.6f; r.layers[2].rate = 9f; r.poolSize = 6;
-            });
+            }), 0.1f);
             var seepBlack = Get<FxRecipe>(FxDir, "Seep_Black", r => Seep(r, new Color(0.09f, 0.085f, 0.08f, 0.75f), 8));
             var seepGrey = Get<FxRecipe>(FxDir, "Seep_Grey", r => Seep(r, new Color(0.55f, 0.54f, 0.52f, 0.75f), 6));
             var jetPropellant = Get<FxRecipe>(FxDir, "Jet_Propellant", r => PropellantTorch(r, flameJet));
@@ -382,6 +386,15 @@ namespace ModernDrone.Editor
                 new FxLayer { kind = FxLayerKind.Embers, rate = 5f, lifetime = 3f, speed = 3f, speedMin = 1f, size = 0.07f, gravity = -0.15f, spread = 25f, radius = 1f, color = Color.white },
             };
             r.sound = sound;
+        }
+
+        /// <summary>Sets how sooty the flame tips of a fire get as they cool (0..1) on every flame layer of the recipe.</summary>
+        static FxRecipe FlameSoot(FxRecipe r, float soot)
+        {
+            foreach (var l in r.layers)
+                if (l != null && l.kind == FxLayerKind.Flames) l.soot = soot;
+            EditorUtility.SetDirty(r);
+            return r;
         }
 
         static void Seep(FxRecipe r, Color smoke, int pool)

@@ -39,6 +39,35 @@ namespace ModernDrone.Tests
         }
 
         [Test]
+        public void CruiseDrawImpliesAPhysicalEfficiency()
+        {
+            // Guards DroneController.PusherCurrent, the law the sim actually runs. A cubic law was once applied here
+            // to match the quad's motors; at the Hornet's cruise it implied a motor-and-propeller efficiency of 584 %,
+            // i.e. more shaft power out than electrical power in. Audit found that, not a test - this is the test that
+            // would have. The quad's motors do cube; see DroneController.PropCurrent.
+            const float packVolts = 12f * 3.7f;   // 12S nominal, the Hornet's pack
+            float throttle = FixedWingAero.CruiseThrottle(_hornet, Mass);
+            float shaftWatts = FixedWingAero.LevelDrag(_hornet, Mass, _hornet.cruiseSpeed) * _hornet.cruiseSpeed;
+            float amps = DroneController.PusherCurrent(_hornet.maxCurrentPerMotor, throttle, 1f);  // full charge
+            float efficiency = shaftWatts / (amps * packVolts);
+            Assert.Less(efficiency, 1f, "cruise draw implies more shaft power out than electrical power in");
+            // Lower bound: a working motor and propeller. Abstract: gameplay sanity target, not a measured figure.
+            Assert.Greater(efficiency, 0.25f, "cruise draw too high to be a working motor and propeller");
+        }
+
+        [Test]
+        public void PusherCurrentIsLinearInTheCommand()
+        {
+            // The efficiency check above pins the magnitude at cruise; this pins the shape, so neither a cube nor a
+            // square can pass. Doubling the command must double the draw.
+            const float max = 70f;
+            float half = DroneController.PusherCurrent(max, 0.5f, 1f);
+            Assert.AreEqual(max, DroneController.PusherCurrent(max, 1f, 1f), 1e-4f);
+            Assert.AreEqual(0.5f, half / max, 1e-4f, "a cube would give 0.125 here, a square 0.25");
+            Assert.AreEqual(0.25f, DroneController.PusherCurrent(max, 1f, 0.25f) / max, 1e-4f, "sag is the V^2 factor");
+        }
+
+        [Test]
         public void Aero_SignsFollowTheAirflow()
         {
             // Flow from below (angle of attack): lift up, nose pitched down into the flow.

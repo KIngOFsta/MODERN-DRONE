@@ -38,6 +38,11 @@ namespace ModernDrone.Vehicles
         [SerializeField] float smoulder = 900f;
         [Tooltip("Rockets flying off a burning launcher at most (particle and physics budget).")]
         [SerializeField] int maxFlyingRockets = 6;
+        // Deliberately abstract (a look and performance number, not a physical one). Each flame carries one light and
+        // the PC pipeline lights an object with at most 4 additional lights (Assets/Settings/PC_RPAsset.asset,
+        // m_AdditionalLightsPerObjectLimit: 4), so 4 flames is as many as the hull can use. The hottest fires keep theirs.
+        [Tooltip("Flame instances a burning vehicle keeps at once, one per opening (abstract: the pipeline's per-object light limit, 4).")]
+        [SerializeField] int maxFlames = 4;
 
         static readonly Color Soot = new Color(0.06f, 0.055f, 0.05f);
         static readonly Color Rust = new Color(0.33f, 0.17f, 0.1f);
@@ -46,6 +51,8 @@ namespace ModernDrone.Vehicles
         {
             public VehicleFire fire;
             public int compartment = -1;
+            /// <summary>Start order of the fire on this vehicle (the tie-break when the flame cap is rationed).</summary>
+            public int serial;
             public readonly List<(FireVent vent, FxEffect fx)> flames = new List<(FireVent, FxEffect)>();
             public FxEffect seep;
             public bool ended;
@@ -57,7 +64,10 @@ namespace ModernDrone.Vehicles
         System.Func<int, int, bool> _connected;
         readonly List<FireVent> _vents = new List<FireVent>();
         readonly List<VentPicker.Vent> _ventInfo = new List<VentPicker.Vent>();
-        readonly List<(int index, float share)> _shares = new List<(int, float)>();
+        readonly List<FlameRation.Fire> _sites = new List<FlameRation.Fire>();
+        readonly List<FlameRation.Claim> _claims = new List<FlameRation.Claim>();
+        readonly List<FlameRation.Lit> _lit = new List<FlameRation.Lit>();
+        int _fireSerial;
         readonly List<int> _blown = new List<int>();
         readonly Dictionary<VehicleFire, Burning> _burning = new Dictionary<VehicleFire, Burning>();
         readonly List<FxEffect> _jets = new List<FxEffect>();
@@ -209,8 +219,8 @@ namespace ModernDrone.Vehicles
 
         readonly List<FireVent> _puffVents = new List<FireVent>();
 
-        /// <summary>Every opening as seen from a fire in <paramref name="compartment"/> (unreachable ones blocked).</summary>
-        List<VentPicker.Vent> VentInfo(int compartment)
+        /// <summary>Every opening as it stands (shut or open), before any fire's view of it (no compartment blocked).</summary>
+        List<VentPicker.Vent> OpeningInfo()
         {
             _ventInfo.Clear();
             foreach (var v in _vents)
@@ -220,8 +230,15 @@ namespace ModernDrone.Vehicles
                 if (v == null || !v.transform.IsChildOf(transform)) info.open = false;
                 _ventInfo.Add(info);
             }
-            VentPicker.Block(compartment, _ventInfo, _connected);
             return _ventInfo;
+        }
+
+        /// <summary>Every opening as seen from a fire in <paramref name="compartment"/> (unreachable ones blocked).</summary>
+        List<VentPicker.Vent> VentInfo(int compartment)
+        {
+            var info = OpeningInfo();
+            VentPicker.Block(compartment, info, _connected);
+            return info;
         }
 
         // ---------------------------------------------------------------- fires
@@ -240,7 +257,7 @@ namespace ModernDrone.Vehicles
         void OnFireStarted(VehicleDamageModel model, VehicleFire fire)
         {
             EnsureVents();
-            var b = new Burning { fire = fire, compartment = fire.IsPool ? -1 : CompartmentOf(fire.Position) };
+            var b = new Burning { fire = fire, compartment = fire.IsPool ? -1 : CompartmentOf(fire.Position), serial = ++_fireSerial };
             _burning[fire] = b;
             if (fire.IsPool)
             {
@@ -254,7 +271,7 @@ namespace ModernDrone.Vehicles
                 BlowHatches(b);
                 _profile.BreachAround(b.compartment);
             }
-            Assign(b);
+            AssignAll();
         }
 
         /// <summary>A violent deflagration in a closed hull: the hatches near it are thrown open and flame jets out of them.</summary>
@@ -281,33 +298,76 @@ namespace ModernDrone.Vehicles
             _jets.Add(Own(SimpleVfx.CookOff(Turret, gun.TransformPoint(0f, 0f, 0.5f), Random.Range(3f, 6f), gun.forward, 1.5f, Lib.muzzleJet)));
         }
 
-        /// <summary>Puts the fire's flames on its openings (and moves them when hatches open or the turret goes).</summary>
-        void Assign(Burning b)
+        /// <summary>
+        /// Puts the vehicle's flames on its openings, all fires together (and moves them when hatches open or the turret
+        /// goes). A pool fire is live: its flame takes one slot of the cap but no opening, as it burns on the ground. An ended
+        /// fire holds nothing: its flames are stopping (emission off), so its openings and slots go to the live fires at once.
+        /// The live fires are rationed the rest of the cap, hottest first, through <see cref="FlameRation"/>: no opening carries
+        /// two flames, and a fire that gets none smokes from its nearest opening. A new flame may overlap an ended one's last
+        /// second of particles on the same opening.
+        /// </summary>
+        void AssignAll()
         {
-            if (b.ended || b.fire.IsPool) return;
-            VentPicker.Share(b.fire.Position, VentInfo(b.compartment), _shares);
-            // Drop flames on vents that are no longer chosen.
+            if (_burning.Count == 0) return;
+            _sites.Clear();
+            _lit.Clear();
+            var openings = OpeningInfo();
+            foreach (var b in _burning.Values)
+            {
+                if (!b.ended && !b.fire.IsPool)
+                {
+                    _sites.Add(new FlameRation.Fire
+                    {
+                        id = b.serial, position = b.fire.Position, compartment = b.compartment,
+                        heat = HeatRelease(b.fire.Substance), serial = b.serial,
+                    });
+                    continue;
+                }
+                foreach (var (vent, fx) in b.flames)
+                {
+                    if (fx == null) continue;
+                    _lit.Add(new FlameRation.Lit { stopping = b.ended, vent = vent != null ? _vents.IndexOf(vent) : -1 });
+                }
+            }
+            int reserved = FlameRation.Reserve(openings, _lit);
+            FlameRation.Allocate(openings, _sites, maxFlames - reserved, _connected, _claims);
+            // Every flame that moves is dropped before any fire lights its new one, so an opening is never lit twice.
+            foreach (var b in _burning.Values) if (!b.ended && !b.fire.IsPool) DropFlames(b);
+            foreach (var b in _burning.Values) if (!b.ended && !b.fire.IsPool) AddFlames(b);
+        }
+
+        /// <summary>Stops the flames of a live fire on openings it no longer has been given.</summary>
+        void DropFlames(Burning b)
+        {
             for (int i = b.flames.Count - 1; i >= 0; i--)
             {
                 var (vent, fx) = b.flames[i];
-                if (Chosen(vent)) continue;
+                if (Given(b, vent)) continue;
                 if (fx != null) fx.StopEmitting();
                 b.flames.RemoveAt(i);
             }
+        }
+
+        /// <summary>Lights the flames a live fire was given, and its smoke seep if it was given none.</summary>
+        void AddFlames(Burning b)
+        {
             var s = b.fire.Substance;
             var recipe = FireRecipe(s);
-            foreach (var (index, share) in _shares)
+            int seepAt = -1;
+            foreach (var c in _claims)
             {
-                var vent = _vents[index];
+                if (c.fire != b.serial) continue;
+                if (c.seep) { seepAt = c.vent; continue; }
+                var vent = _vents[c.vent];
                 if (HasFlames(b, vent)) continue;
-                b.flames.Add((vent, Own(SimpleVfx.Fire(vent.transform, vent.transform.position, FlameScale(s, share, vent.Area, recipe), vent.transform.up, recipe: recipe))));
+                b.flames.Add((vent, Own(SimpleVfx.Fire(vent.transform, vent.transform.position, FlameScale(s, c.share, vent.Area, recipe), vent.transform.up, recipe: recipe))));
             }
-            if (_shares.Count == 0)
+            if (seepAt >= 0)
             {
                 if (b.seep == null || !b.seep.isActiveAndEnabled)
                 {
-                    int i = VentPicker.Seep(b.fire.Position, VentInfo(b.compartment));
-                    if (i >= 0) b.seep = Own(SimpleVfx.Seep(_vents[i].transform, _vents[i].transform.position, BlackSmoke(s), recipe: SeepRecipe(s)));
+                    var at = _vents[seepAt];
+                    b.seep = Own(SimpleVfx.Seep(at.transform, at.transform.position, BlackSmoke(s), recipe: SeepRecipe(s)));
                 }
             }
             else if (b.seep != null)
@@ -316,6 +376,18 @@ namespace ModernDrone.Vehicles
                 b.seep = null;
             }
         }
+
+        /// <summary>Whether the fire was given a flame on this opening by the latest allocation.</summary>
+        bool Given(Burning b, FireVent vent)
+        {
+            int k = _vents.IndexOf(vent);
+            if (k < 0) return false;
+            foreach (var c in _claims) if (!c.seep && c.fire == b.serial && c.vent == k) return true;
+            return false;
+        }
+
+        /// <summary>What ranks a fire for the flame cap: its substance's heat release, MW (4 when unknown, as in <see cref="FlameScale"/>).</summary>
+        static float HeatRelease(SubstanceData s) => s != null ? s.heatReleaseMW : 4f;
 
         /// <summary>
         /// Size of the flames through an opening: the fire's heat release (its share of it) through the opening, capped by
@@ -332,7 +404,7 @@ namespace ModernDrone.Vehicles
         void OnFireEnded(VehicleDamageModel model, VehicleFire fire)
         {
             if (!_burning.TryGetValue(fire, out var b) || b.ended) return;
-            // Flames die down, the smoke keeps rising for a while.
+            // Flames die down, the smoke keeps rising for a while. The flames are stopping, so AssignAll frees their openings.
             b.ended = true;
             foreach (var (_, fx) in b.flames) if (fx != null) fx.StopEmitting(20f);
             if (b.seep != null) b.seep.StopEmitting(20f);
@@ -447,7 +519,7 @@ namespace ModernDrone.Vehicles
             _jetOutlets.Clear();
             foreach (var m in _model.Modules) CookOff(m, d);
             SimpleVfx.ScatterFires(transform.position, Random.Range(3, 6), 9f);
-            foreach (var b in _burning.Values) Assign(b);
+            AssignAll();
             WreckFire(1.8f);
         }
 
@@ -591,12 +663,6 @@ namespace ModernDrone.Vehicles
             _wreckFlames.Remove(fx);
         }
 
-        bool Chosen(FireVent vent)
-        {
-            foreach (var s in _shares) if (_vents[s.index] == vent) return true;
-            return false;
-        }
-
         static bool HasFlames(Burning b, FireVent vent)
         {
             foreach (var f in b.flames) if (f.vent == vent) return true;
@@ -640,7 +706,7 @@ namespace ModernDrone.Vehicles
         void Tick(bool burning)
         {
             // Vents open as hatches blow and the turret leaves: flames follow.
-            if (!_wrecked) foreach (var b in _burning.Values) Assign(b);
+            if (!_wrecked) AssignAll();
             Vector3 hot = transform.position;
             float flames = 0f;
             foreach (var b in _burning.Values)

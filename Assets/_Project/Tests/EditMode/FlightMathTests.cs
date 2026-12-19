@@ -160,5 +160,16 @@ namespace ModernDrone.Tests
             Assert.AreEqual(100f / 3.6f, b.UsedMah, 0.01f);
             Assert.Less(b.ThrustFactor, 1f);
         }
+
+        [Test]
+        public void QuadMotorCurrentRisesAsTheCubeOfCommand()
+        {
+            const float max = 35f;
+            float full = DroneController.PropCurrent(max, 1f, 1f);
+            Assert.AreEqual(max, full, 1e-4f);
+            Assert.AreEqual(0.125f, DroneController.PropCurrent(max, 0.5f, 1f) / full, 1e-4f);
+            // The sag term is the battery's V^2 factor: at (V / V_full) = 0.5 the draw is a quarter.
+            Assert.AreEqual(0.25f, DroneController.PropCurrent(max, 1f, 0.25f) / full, 1e-4f);
+        }
     }
 }

@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using ModernDrone.Core;
 using UnityEngine;
 
@@ -54,6 +54,7 @@ namespace ModernDrone.Vehicles
             string key = Register(recipe);
             var fx = FxPool.Spawn(key, position, rotation, parent);
             fx.SetScale(scale, rateScale);
+            ScaleBursts(fx, scale);
             fx.Lifetime = recipe.looping ? 0f : recipe.lifetime + Mathf.Max(0f, seconds);
             if (_delayed.Remove(fx)) Delay(fx, 0f);
             if (seconds > 0f) SetDurations(fx, recipe, seconds);
@@ -256,6 +257,25 @@ namespace ModernDrone.Vehicles
                 main.maxParticles = Budget(layer);
             }
         }
+
+        /// <summary>
+        /// Ground-contact bursts (clods, the dust ring) grow with the blast: <see cref="GroundBurstCount"/>. FxEffect.SetScale
+        /// leaves burst counts alone, so this runs after it on every Play, and it resets them to the authored count at scale 1.
+        /// Every other layer keeps its authored burst. Uses the same <see cref="Budget"/> as <see cref="ApplyBudgets"/>, so the
+        /// burst never asks for more particles than the system's maxParticles allows.
+        /// </summary>
+        static void ScaleBursts(FxEffect fx, float scale)
+        {
+            foreach (var ps in fx.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                var layer = LayerOf(fx, ps);
+                if (layer == null || layer.count <= 0 || !IsGroundContact(layer)) continue;
+                Burst(ps, GroundBurstCount(layer.count, scale, Budget(layer)), layer.delay);
+            }
+        }
+
+        /// <summary>Layers that throw up the ground under a burst: the clods, and the dust ring rolling out along it.</summary>
+        static bool IsGroundContact(FxLayer l) => l.kind == FxLayerKind.Clods || (l.kind == FxLayerKind.Smoke && l.groundRing);
 
         // ---------------------------------------------------------------- templates
 
@@ -864,7 +884,7 @@ namespace ModernDrone.Vehicles
             FxLayerKind.ShockRing => 2,
             FxLayerKind.Sparks => 240,
             FxLayerKind.Embers => 200,
-            FxLayerKind.Clods => 90,
+            FxLayerKind.Clods => 240,
             FxLayerKind.Smoke => 200,
             FxLayerKind.Flames => 120,
             FxLayerKind.Jet => 160,
@@ -884,6 +904,28 @@ namespace ModernDrone.Vehicles
         /// <summary>A layer's particle budget at the quality now in force: its own maxParticles, or the kind's default, scaled.</summary>
         static int Budget(FxLayer l) =>
             Mathf.Max(1, Mathf.RoundToInt((l.maxParticles > 0 ? l.maxParticles : DefaultBudget(l.kind)) * QualityShare(FxRecipe.Quality)));
+
+        /// <summary>
+        /// Exponent of a ground burst's clod and dust count on the blast scale. Deliberately abstract: a look and frame-time
+        /// balance, no public figure behind it. 1 makes the count follow the blast's linear size (the ring it throws up grows
+        /// with its radius, so the clods stay as dense along it). Scale is the cube root of the charge, so the count goes as
+        /// charge^(1/3): sub-linear in the charge, where the ejecta mass would be linear. Raising it steepens the growth;
+        /// the layer's budget caps it either way.
+        /// </summary>
+        public const float GroundCountExponent = 1f;
+
+        /// <summary>
+        /// How many clods (or ring puffs) a ground burst of blast <paramref name="scale"/> throws: the authored count times
+        /// scale^<see cref="GroundCountExponent"/>, at least one, and never more than <paramref name="budget"/> (the layer's
+        /// particle budget, the ceiling that keeps a big blast from running away). At scale 1 it is the authored count, unless
+        /// that already exceeds the budget.
+        /// </summary>
+        public static int GroundBurstCount(int authored, float scale, int budget)
+        {
+            if (authored <= 0) return 0;
+            float grown = authored * Mathf.Pow(Mathf.Max(0f, scale), GroundCountExponent);
+            return Mathf.Clamp(Mathf.RoundToInt(grown), 1, Mathf.Max(1, budget));
+        }
 
         static ParticleSystem Emitter(Transform parent, string name, Material material, bool looping, int maxParticles)
         {

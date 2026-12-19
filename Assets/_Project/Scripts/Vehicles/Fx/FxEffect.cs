@@ -52,7 +52,11 @@ namespace ModernDrone.Vehicles
 
         public IReadOnlyList<FxLight> Lights => _lights;
 
-        /// <summary>Resizes the effect (1 = as built). Speeds scale with the square root: bigger bursts are not proportionally faster.</summary>
+        /// <summary>
+        /// Resizes the effect (1 = as built). Speeds scale with the square root: bigger bursts are not proportionally faster.
+        /// Burst counts are not changed here (this does not know the layer kinds): the recipe player sets the ground-contact
+        /// counts after it (SimpleVfx.ScaleBursts).
+        /// </summary>
         public void SetScale(float scale, float rateScale = 1f)
         {
             Scale = scale;

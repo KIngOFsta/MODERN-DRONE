@@ -265,5 +265,74 @@ namespace ModernDrone.Tests
             }
             finally { SmokeVolumes.Clear(); }
         }
+
+        [Test]
+        public void FireBrightnessStaysInZeroToOneInAnyWind()
+        {
+            float lo = float.MaxValue, hi = float.MinValue;
+            foreach (float wind in new[] { -5f, 0f, 3.5f, 10f, 40f })
+                for (int seed = 0; seed < 20; seed++)
+                    for (float t = 0f; t < 10f; t += 0.01f)
+                    {
+                        float k = FxLight.Curve(FxLight.Mode.Fire, t, 0f, seed * 7.3f, wind);
+                        lo = Mathf.Min(lo, k);
+                        hi = Mathf.Max(hi, k);
+                    }
+            Assert.GreaterOrEqual(lo, 0f);
+            Assert.LessOrEqual(hi, 1f);
+            Assert.Greater(hi, 0.8f, "the flicker does reach its peak, so the clamp is not hiding a dead signal");
+        }
+
+        /// <summary>Times a fire's brightness crosses 0.75 over 20 s (after its 0.6 s ramp), summed over 20 seeds.</summary>
+        static int FireCrossings(float windSpeed)
+        {
+            int crossings = 0;
+            for (int seed = 0; seed < 20; seed++)
+            {
+                bool above = false;
+                for (float t = 1f; t < 21f; t += 0.002f)
+                {
+                    bool now = FxLight.Curve(FxLight.Mode.Fire, t, 0f, seed * 7.3f, windSpeed) > 0.75f;
+                    if (t > 1f && now != above) crossings++;
+                    above = now;
+                }
+            }
+            return crossings;
+        }
+
+        [Test]
+        public void StrongerWindMakesTheFireFlickerFaster()
+        {
+            int still = FireCrossings(0f);
+            Assert.Greater(FireCrossings(3.5f), still);
+            Assert.Greater(FireCrossings(10f), FireCrossings(3.5f));
+            Assert.AreEqual(FireCrossings(10f), FireCrossings(40f), "the speed is capped, so a gale above the cap changes nothing");
+        }
+
+        [Test]
+        public void PublishedGustinessIsTheGustThatScalesTheWind()
+        {
+            Vector3 saved = Wind.Mean;
+            Wind.Mean = new Vector3(3f, 0f, 4f); // 5 m/s
+            try
+            {
+                for (float t = 0f; t < 120f; t += 0.37f)
+                {
+                    Wind.Gust gust = Wind.GustAt(t);
+                    Assert.That(gust.Normalised, Is.InRange(0f, 1f));
+                    Assert.AreEqual(5f * gust.Factor, Wind.At(t).magnitude, 1e-3f, "At is scaled by the gust");
+                    Assert.AreEqual(gust.Factor, 1f + Wind.GustAmplitude * (2f * gust.Normalised - 1f), 1e-4f, "normalised maps back to the factor");
+
+                    // The shader global is WindVectorAt, read here without touching Shader or the clock.
+                    Vector4 published = Wind.WindVectorAt(t);
+                    Vector3 wind = Wind.At(t);
+                    Assert.AreEqual(wind.x, published.x, 1e-5f);
+                    Assert.AreEqual(wind.y, published.y, 1e-5f);
+                    Assert.AreEqual(wind.z, published.z, 1e-5f);
+                    Assert.AreEqual(gust.Normalised, published.w, 1e-6f, "w is the normalised gust of the same evaluation");
+                }
+            }
+            finally { Wind.Mean = saved; }
+        }
     }
 }

@@ -73,3 +73,66 @@ subagent of one — the stored OAuth session is expired, and only `claude auth l
 fixes it. Every fresh-process probe in this round failed on that.
 **Source:** this repo's own sessions; no public claim involved.
 **Touches:** `docs/issues.md`, and the whole of `.claude/`
+
+
+## The fixed wing's battery draw stays linear in throttle; only the quad's motors cube
+
+An audit found the quadcopter drawing current as the cube of its motor command while the fixed-wing
+pusher drew it linearly, with a comment five lines above the quad site stating the cubic law. It read
+as an obvious oversight, and I briefed it as one: "same propeller physics, make them match". That was
+wrong, and the builder did as asked, so the error is mine.
+
+The two use different thrust laws, so they must use different current laws.
+
+- The quad: thrust goes as rpm^2 and shaft power as rpm^3, so current goes as the cube of the command.
+  `DroneController.PropCurrent` is correct and unchanged.
+- The fixed wing: `FixedWingAero.Thrust` is `throttle * min(staticThrust, thrustPower / airspeed)`, so
+  thrust is **linear** in the command. Shaft power is thrust times airspeed, so it is linear too, and
+  so is the current.
+
+Checked on the Hornet at its 31 m/s cruise: level drag is 19.2 N against 60 N available, so
+`FixedWingAero.CruiseThrottle` is 0.320 and the shaft needs 596 W. The linear law draws 22.4 A from the
+12S pack, which is 995 W in for 596 W out: a motor-and-propeller efficiency of 60 %. The cubic law draws
+2.3 A, or 102 W in for the same 596 W out: an efficiency of 584 %. A perpetual motion machine.
+
+No test caught it; the audit did. The test written alongside the cube asserted that the code did what the
+brief said, and the brief was wrong, so it passed. (That test existed only inside uncommitted work and so
+appears in no diff against `main`.) It is replaced by two tests that call the production law through a new
+`DroneController.PusherCurrent` helper: `CruiseDrawImpliesAPhysicalEfficiency` pins the magnitude at cruise
+(implied efficiency inside (0.25, 1)) and `PusherCurrentIsLinearInTheCommand` pins the shape, so neither a
+cube nor a square can pass.
+
+A first attempt at that guard failed review and is worth recording, because it repeated the original mistake
+one level up: the test recomputed `maxCurrentPerMotor * throttle` inline instead of calling the production
+code, which lived inside the private `StepFixedWing`. Cubing the production line again would have left the
+suite green. A test that hand-copies the formula it guards asserts the comment, not the code.
+
+**Source:** the project's own `FixedWingAero` thrust law, plus the arithmetic above — internal consistency,
+not a published number. Stated plainly because review raised it: `CLAUDE.md`'s sourcing rule has no exemption
+for that, and the gap here is the 60 % motor-and-propeller efficiency, which is a plausible target but is not
+cited to anything. The 584 % figure needs no source: it fails against conservation of energy at any pack
+voltage below about 259 V.
+**Touches:** `Scripts/Drone/DroneController.cs` (the pusher's draw and `PropCurrent`'s doc),
+`Tests/EditMode/FixedWingTests.cs`, `Tests/EditMode/FlightMathTests.cs`
+
+**Lesson for briefs:** before telling a worker to unify two formulas because they model "the same
+physics", check what feeds them. Here both are propellers, but one's thrust is quadratic in its command
+and the other's is linear, and that difference is the whole answer.
+
+
+## Reflect: two rules from the fixed-wing current mistake
+
+`unity-code` gained "Tests call the code, never a copy of it", with the mutation check as the proof
+step: break the helper on purpose, watch the test fail, restore. This session produced two tests that
+hand-copied the formula they guarded and stayed green while the production code was wrong — one from a
+builder, one from the orchestrator, so it is not a worker-level slip.
+
+`builder.md` gained permission to reject a brief's premise: when told to make two pieces of code agree
+because they model the same thing, check what feeds each first, and report a false premise as a
+successful run.
+
+`CLAUDE.md`'s orchestrator rules gained the matching half: a brief states the goal and the constraint,
+not the mechanism's justification as settled fact.
+
+**Source:** this session. See the fixed-wing entry above for the mistake itself.
+**Touches:** `.claude/skills/unity-code/SKILL.md`, `.claude/agents/builder.md`, `CLAUDE.md`

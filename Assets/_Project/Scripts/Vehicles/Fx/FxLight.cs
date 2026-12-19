@@ -1,3 +1,4 @@
+using ModernDrone.Core;
 using UnityEngine;
 
 namespace ModernDrone.Vehicles
@@ -7,13 +8,24 @@ namespace ModernDrone.Vehicles
     /// (the visible fireball of a detonation lasts ~100 ms with its brightest light in the first milliseconds,
     /// arxiv.org 2010.13537). Glow: follows a burning fireball for its life. Fire: flickers at 2-12 Hz around its level
     /// (flame flicker of pool fires is ~1.5/sqrt(D) Hz, a few Hz for metre-scale fires, Pagni 1990 / Cetegen; the faster
-    /// shimmer is a look choice). Ages in game time: dark while the world is frozen at the moment of impact.
+    /// shimmer is a look choice), and faster in wind (see <see cref="WindRateGain"/>). Ages in game time: dark while the
+    /// world is frozen at the moment of impact.
     /// Intensities are look values for the scene's exposure (abstract).
     /// </summary>
     [RequireComponent(typeof(Light))]
     public sealed class FxLight : MonoBehaviour
     {
         public enum Mode { Flash, Glow, Fire }
+
+        // Wind speeds the flame's flicker up. Direction sourced: Tang, Finney, McAllister & Gollner (2019) found the
+        // wind-driven flame pulsation frequency rising roughly linearly with wind speed (0.8-2.5 m/s, a 25 x 5 cm burner,
+        // forward pulsation): https://www.frontiersin.org/article/10.3389/fmech.2019.00034/full
+        // The slope is not sourced and does not carry over to a burning vehicle or above 2.5 m/s.
+        /// <summary>Extra flicker rate per m/s of wind: rate = 1 + WindRateGain * speed. abstract: gameplay choice, not measured</summary>
+        public const float WindRateGain = 0.05f;
+
+        /// <summary>Wind speed (m/s) above which the flicker stops speeding up, so a gust cannot strobe the light. abstract: gameplay choice, not measured</summary>
+        public const float WindSpeedCap = 10f;
 
         [SerializeField] Mode mode;
         [SerializeField] float intensity = 40f;
@@ -66,8 +78,12 @@ namespace ModernDrone.Vehicles
             if (_fade < 0f) { _fade = 0f; _fadeLength = Mathf.Max(0.01f, seconds); }
         }
 
-        /// <summary>Brightness (0..1 of peak) <paramref name="t"/> seconds after start.</summary>
-        public static float Curve(Mode mode, float t, float duration, float seed)
+        /// <summary>
+        /// Brightness (0..1 of peak) <paramref name="t"/> seconds after start. <paramref name="windSpeed"/> (m/s, the
+        /// 10 m wind) only changes Fire: its flicker runs at (1 + WindRateGain * speed) times the still-air rate, with the
+        /// speed capped at WindSpeedCap. At zero wind the result is the still-air flicker.
+        /// </summary>
+        public static float Curve(Mode mode, float t, float duration, float seed, float windSpeed = 0f)
         {
             if (t < 0f) return 0f;
             switch (mode)
@@ -78,8 +94,10 @@ namespace ModernDrone.Vehicles
                     return Mathf.Clamp01(t / 0.03f) * Mathf.Clamp01(1f - t / Mathf.Max(0.01f, duration)) *
                            (0.85f + 0.15f * Mathf.PerlinNoise(seed, t * 9f));
                 default:
-                    float slow = Mathf.PerlinNoise(seed, t * 2.2f), fast = Mathf.PerlinNoise(t * 11f, seed);
-                    return Mathf.Clamp01(t / 0.6f) * (0.55f + 0.3f * slow + 0.25f * fast);
+                    float rate = 1f + WindRateGain * Mathf.Clamp(windSpeed, 0f, WindSpeedCap);
+                    float slow = Mathf.PerlinNoise(seed, t * 2.2f * rate), fast = Mathf.PerlinNoise(t * 11f * rate, seed);
+                    // The sum reaches 1.1 when both noises peak, so clamp to the 0..1 contract. Typical values stay below 1.
+                    return Mathf.Clamp01(Mathf.Clamp01(t / 0.6f) * (0.55f + 0.3f * slow + 0.25f * fast));
             }
         }
 
@@ -88,7 +106,9 @@ namespace ModernDrone.Vehicles
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
             _age += dt;
-            float k = Curve(mode, _age - delay, duration, _seed) * Level;
+            // Only a fire reads the wind. Wind.Current is the 10 m wind, the same one the smoke is blown by.
+            float windSpeed = mode == Mode.Fire ? Wind.Current.magnitude : 0f;
+            float k = Curve(mode, _age - delay, duration, _seed, windSpeed) * Level;
             if (_fade >= 0f)
             {
                 _fade += dt;

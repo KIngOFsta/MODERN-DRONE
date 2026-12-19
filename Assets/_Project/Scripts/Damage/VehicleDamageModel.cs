@@ -64,6 +64,8 @@ namespace ModernDrone.Damage
         readonly List<VehicleModule> _modules = new List<VehicleModule>();
         readonly List<ArmorElement> _armor = new List<ArmorElement>();
         readonly List<VehicleFire> _fires = new List<VehicleFire>();
+        // The fire pass walks a copy of the modules, kept in this buffer between ticks (a fresh array per vehicle per frame).
+        readonly List<VehicleModule> _fireModules = new List<VehicleModule>();
         readonly List<string> _log = new List<string>();
         System.Random _random = new System.Random();
         float _hullFireTime;
@@ -309,7 +311,13 @@ namespace ModernDrone.Damage
             TickLeaks(dt);
 
             bool hullFire = false;
-            var modules = _modules.ToArray();
+            // Only a fire reads the copy, so it is taken only when there is one. The copy keeps the pass on a fixed list
+            // if a handler rebuilds the modules mid-tick (nothing in Tick does today; only Rebuild changes the list).
+            if (_fires.Count > 0)
+            {
+                _fireModules.Clear();
+                _fireModules.AddRange(_modules);
+            }
             for (int i = 0; i < _fires.Count; i++)
             {
                 var fire = _fires[i];
@@ -319,7 +327,7 @@ namespace ModernDrone.Damage
                 if (fire.Source != null) fire.Source.Load -= dt / Mathf.Max(1f, fire.Substance != null ? fire.Substance.burnSeconds : 30f);
                 if (!fire.IsPool) hullFire = true;
 
-                foreach (var m in modules)
+                foreach (var m in _fireModules)
                 {
                     if (Wrecked) return;
                     float d = Distance(m, fire.Position);
